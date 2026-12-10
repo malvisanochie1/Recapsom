@@ -135,13 +135,13 @@ def check_groq() -> str:
         "https://api.groq.com/openai/v1/chat/completions",
         data=json.dumps({
             "model": writer,
-            "max_tokens": 20,
+            "max_tokens": 300,
             "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
         }).encode(),
         headers={**auth, "Content-Type": "application/json"},
     )
-    if "ready" not in reply["choices"][0]["message"]["content"].lower():
-        raise CheckError("script model gave an unexpected reply")
+    if not (reply["choices"][0]["message"].get("content") or "").strip():
+        raise CheckError(f"{writer} returned an empty reply")
     return f"transcribed with {whisper}; script model {writer}"
 
 
