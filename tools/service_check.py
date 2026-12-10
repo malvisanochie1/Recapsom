@@ -26,6 +26,21 @@ SAMPLE_TEXT = (
 )
 
 
+USER_AGENT = "recapsom/0.1 (+https://github.com/malvisanochie1/recapsom)"
+
+
+def error_status(error: urllib.error.HTTPError) -> str:
+    """Pull the provider's short status code out of an error body, never the message text."""
+    try:
+        body = json.loads(error.read() or b"{}")
+    except ValueError:
+        return ""
+    detail = body.get("error", {}) if isinstance(body, dict) else {}
+    if isinstance(detail, dict):
+        return str(detail.get("status") or detail.get("code") or detail.get("type") or "")
+    return ""
+
+
 class CheckError(Exception):
     """A service check failed with a short, log-safe reason."""
 
@@ -39,12 +54,14 @@ def env(name: str) -> str:
 
 def http_json(url: str, *, data: bytes | None = None, headers: dict[str, str] | None = None,
               method: str | None = None, timeout: int = 60) -> dict:
-    request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    request = urllib.request.Request(
+        url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})}, method=method
+    )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
-        raise CheckError(f"HTTP {error.code}") from None
+        raise CheckError(f"HTTP {error.code} {error_status(error)}".strip()) from None
     except urllib.error.URLError as error:
         raise CheckError(f"network error: {error.reason}") from None
 
@@ -170,11 +187,14 @@ def check_gemini() -> str:
             ]
         }]
     }
-    result = http_json(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key},
-    )
+    try:
+        result = http_json(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        )
+    except CheckError as error:
+        raise CheckError(f"{model}: {error}") from None
     try:
         text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
     except (KeyError, IndexError):
@@ -287,7 +307,8 @@ def main() -> int:
             results.append((name, False, str(error)))
         except Exception as error:
             results.append((name, False, f"unexpected {type(error).__name__}"))
-        print(f"{name}: {'pass' if results[-1][1] else 'FAIL'}")
+        ok, detail = results[-1][1], results[-1][2]
+        print(f"{name}: pass" if ok else f"{name}: FAIL ({detail})")
 
     lines = ["Recapsom service check", ""]
     lines += [f"{'✅' if ok else '❌'} {name}\n   {detail}" for name, ok, detail in results]
