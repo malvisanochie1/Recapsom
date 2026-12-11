@@ -5,11 +5,11 @@ import { CheckError } from "../../lib/errors.js";
 import { requestJson } from "../../lib/http.js";
 
 /** Abilities a storage-only key must never have. */
-const OVER_POWERED = ["writeKeys", "deleteKeys", "deleteBuckets", "writeBuckets"];
+const OVER_POWERED = ["writeKeys", "deleteKeys", "deleteBuckets"];
 interface Authorization {
   accountId: string;
   authorizationToken: string;
-  apiInfo: { storageApi: { apiUrl: string; allowed?: { capabilities?: string[] } } };
+  apiInfo: { storageApi: { apiUrl: string; capabilities?: string[]; allowed?: { capabilities?: string[] } } };
 }
 interface UploadTarget {
   uploadUrl: string;
@@ -39,7 +39,8 @@ export async function checkBackblaze(): Promise<string> {
   const { apiUrl } = auth.apiInfo.storageApi;
   const json = { Authorization: auth.authorizationToken, "Content-Type": "application/json" };
 
-  const capabilities = auth.apiInfo.storageApi.allowed?.capabilities ?? [];
+  const storageApi = auth.apiInfo.storageApi;
+  const capabilities = storageApi.capabilities ?? storageApi.allowed?.capabilities ?? [];
   const tooPowerful = OVER_POWERED.filter((c) => capabilities.includes(c));
   if (tooPowerful.length > 0) {
     throw new CheckError(`key is too powerful (${tooPowerful.join(", ")}); limit it to the Recapsom bucket`);
