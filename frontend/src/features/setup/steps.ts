@@ -27,7 +27,7 @@ export const STEPS: Step[] = [
     linkLabel: 'Make a GitHub token',
     instructions: [
       'Name it recapsom-app. Repository access: Only select repositories, pick your Recapsom repo.',
-      'Permissions: Actions Read and write, Secrets Read and write, Contents Read-only.',
+      'Permissions: Actions and Secrets Read and write, Contents Read-only. Setting up a new studio? Make Contents and Workflows Read and write too.',
       'Generate it, copy it, and paste it here with your repository name.',
     ],
     fields: [

@@ -1,6 +1,7 @@
-import { requestJson } from '@/lib/http';
+import { requestJson, ServiceError } from '@/lib/http';
 
-import { sealForGitHub } from './sealed-box';
+import { bytesToBase64, sealForGitHub } from './sealed-box';
+import { STUDIO_WORKFLOW, STUDIO_WORKFLOW_PATH } from './studio-workflow';
 
 const API = 'https://api.github.com';
 const SERVICE = 'GitHub';
@@ -64,4 +65,40 @@ export async function startRecapJob(
       }),
     },
   );
+}
+
+/** True when the repository already has a job workflow (the owner's does; a new friend's does not). */
+export async function hasStudioWorkflow(token: string, repo: Repo): Promise<boolean> {
+  try {
+    await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/contents/${STUDIO_WORKFLOW_PATH}`, {
+      headers: headers(token),
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof ServiceError && error.status === 404) return false;
+    throw error;
+  }
+}
+
+/** Adds the job workflow to a friend's repository. Needs Contents and Workflows write access. */
+export async function installStudioWorkflow(token: string, repo: Repo): Promise<void> {
+  try {
+    await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/contents/${STUDIO_WORKFLOW_PATH}`, {
+      method: 'PUT',
+      headers: { ...headers(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Add the Recapsom studio',
+        content: bytesToBase64(new TextEncoder().encode(STUDIO_WORKFLOW)),
+      }),
+    });
+  } catch (error) {
+    if (error instanceof ServiceError && (error.status === 403 || error.status === 404)) {
+      throw new ServiceError(
+        SERVICE,
+        error.status,
+        'To set up a new studio, give the token Contents and Workflows "Read and write" too, then try again.',
+      );
+    }
+    throw error;
+  }
 }

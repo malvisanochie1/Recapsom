@@ -1,4 +1,10 @@
-import { checkRepoAccess, getLogin, type Repo } from '@/features/github/github.api';
+import {
+  checkRepoAccess,
+  getLogin,
+  hasStudioWorkflow,
+  installStudioWorkflow,
+  type Repo,
+} from '@/features/github/github.api';
 import { signIn } from '@/features/storage/b2.api';
 import { requestJson, ServiceError } from '@/lib/http';
 
@@ -29,6 +35,10 @@ export async function verifyStep(step: Step, values: Values): Promise<string> {
       if (!repo) throw new Error('Write the repository as owner/name, for example malvis/Recapsom.');
       const login = await getLogin(token);
       await checkRepoAccess(token, repo);
+      if (!(await hasStudioWorkflow(token, repo))) {
+        await installStudioWorkflow(token, repo);
+        return `Signed in as ${login}. The studio is installed in ${repo.name}.`;
+      }
       return `Signed in as ${login}. ${repo.name} is ready.`;
     }
     case 'groq': {
