@@ -209,7 +209,7 @@ def check_gemini() -> str:
 def check_backblaze() -> str:
     key_id, app_key = env("B2_KEY_ID"), env("B2_APP_KEY")
     print(f"  B2 key shape: id {len(key_id)} chars starting {key_id[:2]!r}, "
-          f"key {len(app_key)} chars starting {app_key[:1]!r}, "
+          f"ending {key_id[-4:]!r}, key {len(app_key)} chars starting {app_key[:1]!r}, "
           f"inner spaces: {any(c.isspace() for c in key_id + app_key)}")
     basic = base64.b64encode(f"{key_id}:{app_key}".encode()).decode()
     auth = http_json(
