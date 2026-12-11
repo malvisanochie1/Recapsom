@@ -1,0 +1,101 @@
+import { router } from 'expo-router';
+import { ShieldCheck } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { View } from 'react-native';
+
+import { Header } from '@/components/layout/Header';
+import { Screen } from '@/components/layout/Screen';
+import { Appear } from '@/components/motion/Appear';
+import { Button } from '@/components/ui/Button';
+import { Text } from '@/components/ui/Text';
+import { saveSecrets } from '@/features/github/github.api';
+import { parseRepo } from '@/features/setup/checks';
+import { StepCard } from '@/features/setup/components/StepCard';
+import { loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
+import { STEPS } from '@/features/setup/steps';
+import { errorMessage } from '@/lib/http';
+
+export default function Setup() {
+  const verified = useSetupStore((s) => s.verified);
+  const savedToGitHub = useSetupStore((s) => s.savedToGitHub);
+  const markVerified = useSetupStore((s) => s.markVerified);
+  const markSaved = useSetupStore((s) => s.markSaved);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [openStep, setOpenStep] = useState<string | null>(null);
+  const [isSaving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadValues().then((loaded) => {
+      setValues(loaded);
+      setOpenStep(STEPS.find((step) => !useSetupStore.getState().verified[step.id])?.id ?? null);
+    });
+  }, []);
+
+  const change = (key: string, value: string) => {
+    setValues((current) => ({ ...current, [key]: value }));
+    void saveValue(key, value);
+  };
+
+  const allChecked = STEPS.every((step) => verified[step.id]);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const repo = parseRepo(values.githubRepo ?? '');
+      if (!repo) throw new Error('Check the GitHub step first.');
+      const secrets = Object.fromEntries(
+        STEPS.flatMap((step) => step.fields)
+          .filter((field) => field.secretName)
+          .map((field) => [field.secretName as string, (values[field.key] ?? '').trim()]),
+      );
+      await saveSecrets(values.githubToken ?? '', repo, secrets);
+      markSaved(true);
+      router.replace('/(tabs)');
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Screen header={<Header title="Set up your studio" canGoBack={router.canGoBack()} />}>
+      <Appear>
+        <Text className="text-muted">
+          Five keys, each checked live. They stay locked on this phone, and are saved encrypted to your own
+          GitHub so the studio can work while your phone is off.
+        </Text>
+      </Appear>
+      {STEPS.map((step, index) => (
+        <Appear key={step.id} step={index + 1}>
+          <StepCard
+            step={step}
+            number={index + 1}
+            values={values}
+            isVerified={verified[step.id]}
+            isOpen={openStep === step.id}
+            onToggle={() => setOpenStep((current) => (current === step.id ? null : step.id))}
+            onChange={change}
+            onVerified={(isVerified) => {
+              markVerified(step.id, isVerified);
+              if (isVerified) setOpenStep(STEPS.find((s) => s.id !== step.id && !verified[s.id])?.id ?? null);
+            }}
+          />
+        </Appear>
+      ))}
+      <View className="gap-3">
+        {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+        <Button
+          label={savedToGitHub && allChecked ? 'Saved to GitHub' : 'Save keys to GitHub'}
+          icon={ShieldCheck}
+          onPress={save}
+          loading={isSaving}
+          disabled={!allChecked}
+        />
+        {!allChecked ? <Text variant="muted">Check every step to continue.</Text> : null}
+      </View>
+    </Screen>
+  );
+}

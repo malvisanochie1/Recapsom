@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "Recapsom",
+    "slug": "recapsom",
+    "scheme": "recapsom",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0B0D",
+    "runtimeVersion": { "policy": "appVersion" },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.recapsom.app"
+    },
+    "android": {
+      "package": "com.recapsom.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0D",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "allowBackup": false,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-web-browser",
+      "expo-font",
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        { "image": "./assets/splash-icon.png", "imageWidth": 160, "backgroundColor": "#0B0B0D" }
+      ],
+      [
+        "expo-local-authentication",
+        { "faceIDPermission": "Recapsom uses Face ID to unlock your studio." }
+      ]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}

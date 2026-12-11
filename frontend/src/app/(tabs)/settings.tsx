@@ -1,0 +1,115 @@
+import * as LocalAuthentication from 'expo-local-authentication';
+import { router } from 'expo-router';
+import { Fingerprint, KeyRound, LogOut } from 'lucide-react-native';
+import { useState } from 'react';
+import { Platform, Switch, View } from 'react-native';
+
+import { Screen } from '@/components/layout/Screen';
+import { Appear } from '@/components/motion/Appear';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Text } from '@/components/ui/Text';
+import { useJobsStore } from '@/features/jobs/jobs.store';
+import { useLockStore } from '@/features/security/lock.store';
+import { clearValues, useSetupStore } from '@/features/setup/keys.store';
+import { palette } from '@/theme';
+
+export default function Settings() {
+  const isFingerprintOn = useLockStore((s) => s.isFingerprintOn);
+  const setFingerprint = useLockStore((s) => s.setFingerprint);
+  const resetSetup = useSetupStore((s) => s.reset);
+  const clearJobs = useJobsStore((s) => s.clear);
+  const [message, setMessage] = useState<string | null>(null);
+  const [isConfirmingSignOut, setConfirmingSignOut] = useState(false);
+
+  const toggleFingerprint = async (isOn: boolean) => {
+    setMessage(null);
+    if (!isOn) {
+      setFingerprint(false);
+      return;
+    }
+    const hasHardware = await LocalAuthentication.hasHardwareAsync();
+    const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+    if (!hasHardware || !isEnrolled) {
+      setMessage('Add a fingerprint in your phone settings first.');
+      return;
+    }
+    const result = await LocalAuthentication.authenticateAsync({ promptMessage: 'Confirm it is you' });
+    if (result.success) setFingerprint(true);
+  };
+
+  const signOut = async () => {
+    await clearValues();
+    resetSetup();
+    clearJobs();
+    setFingerprint(false);
+    router.replace('/setup');
+  };
+
+  return (
+    <Screen>
+      <Appear>
+        <View className="gap-1 pt-6">
+          <Text variant="label">Recapsom</Text>
+          <Text variant="display">Settings</Text>
+        </View>
+      </Appear>
+      <Appear step={1}>
+        <Card className="gap-4">
+          <View className="flex-row items-center gap-3">
+            <KeyRound size={20} color={palette.gold} />
+            <Text variant="title">Keys</Text>
+          </View>
+          <Text variant="muted">
+            Check or replace your GitHub, Groq, Gemini, Backblaze and Telegram keys.
+          </Text>
+          <Button label="Manage keys" variant="secondary" onPress={() => router.push('/setup')} />
+        </Card>
+      </Appear>
+      {Platform.OS !== 'web' ? (
+        <Appear step={2}>
+          <Card className="gap-3">
+            <View className="flex-row items-center gap-3">
+              <Fingerprint size={20} color={palette.gold} />
+              <Text variant="title" className="flex-1">
+                Fingerprint lock
+              </Text>
+              <Switch
+                value={isFingerprintOn}
+                onValueChange={(value) => void toggleFingerprint(value)}
+                trackColor={{ true: palette.gold, false: palette.line }}
+                thumbColor={palette.text}
+              />
+            </View>
+            <Text variant="muted">Locks the app after five minutes away.</Text>
+            {message ? <Text className="text-sm text-danger">{message}</Text> : null}
+          </Card>
+        </Appear>
+      ) : null}
+      <Appear step={3}>
+        <Card className="gap-3">
+          <View className="flex-row items-center gap-3">
+            <LogOut size={20} color={palette.danger} />
+            <Text variant="title">Sign out</Text>
+          </View>
+          <Text variant="muted">
+            Removes every key and your recent list from this device. Your videos stay in storage.
+          </Text>
+          {isConfirmingSignOut ? (
+            <View className="flex-row gap-3">
+              <Button
+                label="Cancel"
+                variant="secondary"
+                className="flex-1"
+                onPress={() => setConfirmingSignOut(false)}
+              />
+              <Button label="Sign out" variant="danger" className="flex-1" onPress={() => void signOut()} />
+            </View>
+          ) : (
+            <Button label="Sign out" variant="danger" onPress={() => setConfirmingSignOut(true)} />
+          )}
+        </Card>
+      </Appear>
+    </Screen>
+  );
+}
