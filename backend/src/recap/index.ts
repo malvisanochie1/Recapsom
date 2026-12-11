@@ -1,6 +1,7 @@
 /**
  * Runs one recap job with the engine and makes sure the owner always hears the outcome.
  * Usage: npm run recap -- --job <id> [--recaps 3] [--minutes 11]
+ *        npm run recap -- --job <id> --rerender <recap number>
  */
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -16,10 +17,16 @@ function readOptions(): string[] {
       job: { type: "string" },
       recaps: { type: "string" },
       minutes: { type: "string" },
+      rerender: { type: "string" },
     },
   });
   if (!values.job || !JOB_PATTERN.test(values.job)) {
     throw new Error("a valid --job is required");
+  }
+  if (values.rerender !== undefined) {
+    const recap = Number(values.rerender);
+    if (!Number.isInteger(recap) || recap < 1 || recap > 5) throw new Error("--rerender needs a recap number");
+    return ["rerender", "--job", values.job, "--recap", String(recap)];
   }
   const args = ["run", "--job", values.job];
   const recaps = Number(values.recaps);

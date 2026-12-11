@@ -1,0 +1,68 @@
+name: Re-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job id
+        required: true
+        type: string
+      recap:
+        description: Recap number to re-render
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rerender
+  cancel-in-progress: false
+
+jobs:
+  rerender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+          cd backend && npm ci --silent
+
+      - name: Re-render
+        working-directory: backend
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RECAPSOM_WORK: ${{ runner.temp }}/recapsom
+          JOB: ${{ inputs.job }}
+          RECAP: ${{ inputs.recap }}
+        run: npm run --silent recap -- --job "$JOB" --rerender "$RECAP"
