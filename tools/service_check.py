@@ -35,6 +35,8 @@ def error_status(error: urllib.error.HTTPError) -> str:
         body = json.loads(error.read() or b"{}")
     except ValueError:
         return ""
+    if isinstance(body, dict) and isinstance(body.get("code"), str):
+        return body["code"]
     detail = body.get("error", {}) if isinstance(body, dict) else {}
     if isinstance(detail, dict):
         return str(detail.get("status") or detail.get("code") or detail.get("type") or "")
@@ -206,6 +208,9 @@ def check_gemini() -> str:
 
 def check_backblaze() -> str:
     key_id, app_key = env("B2_KEY_ID"), env("B2_APP_KEY")
+    print(f"  B2 key shape: id {len(key_id)} chars starting {key_id[:2]!r}, "
+          f"key {len(app_key)} chars starting {app_key[:1]!r}, "
+          f"inner spaces: {any(c.isspace() for c in key_id + app_key)}")
     basic = base64.b64encode(f"{key_id}:{app_key}".encode()).decode()
     auth = http_json(
         "https://api.backblazeb2.com/b2api/v3/b2_authorize_account",
