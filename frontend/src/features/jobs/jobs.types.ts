@@ -7,6 +7,7 @@ export interface RecapResult {
   risk: string;
   riskLevel: 'Low' | 'Medium' | 'High';
   link: string;
+  linkCode?: string;
   fullLength: string;
   shortLength: string;
   youtubeTitles: string[];

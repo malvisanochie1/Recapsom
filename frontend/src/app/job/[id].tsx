@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Play, Send } from 'lucide-react-native';
+import { Ban, Check, Copy, Link2Off, Play, Send } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 
@@ -13,12 +13,15 @@ import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
 import { blockMovie } from '@/features/jobs/blocklist';
+import { storage } from '@/features/jobs/jobs.api';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import type { RecapResult, Stage } from '@/features/jobs/jobs.types';
 import { useJobStatus } from '@/features/jobs/use-job-status';
 import { PostSheet } from '@/features/posting/components/PostSheet';
 import { caption } from '@/features/posting/platforms';
+import { switchOffLink } from '@/features/storage/links';
+import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
 
@@ -64,6 +67,19 @@ function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: s
   const [isPosting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [claimState, setClaimState] = useState<'idle' | 'confirming' | 'saved'>('idle');
+  const [linkState, setLinkState] = useState<'on' | 'confirming' | 'off'>('on');
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  const turnLinkOff = async () => {
+    setLinkError(null);
+    try {
+      await switchOffLink(await storage(), result.linkCode ?? '');
+      setLinkState('off');
+    } catch (error) {
+      setLinkError(errorMessage(error));
+      setLinkState('on');
+    }
+  };
 
   const reportClaim = async () => {
     await blockMovie(movieTitle, `Recap "${result.title}" was claimed`);
@@ -84,7 +100,11 @@ function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: s
           tone={result.riskLevel === 'Low' ? 'success' : result.riskLevel === 'High' ? 'danger' : 'progress'}
         />
       </View>
-      <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
+      {linkState === 'off' ? (
+        <Text variant="muted">This link is switched off. The videos are still in your storage.</Text>
+      ) : (
+        <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
+      )}
       <Button label="Post everywhere" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
       <Button
         label={copied ? 'Caption copied' : 'Copy caption'}
@@ -125,6 +145,35 @@ function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: s
           onPress={() => setClaimState('confirming')}
         />
       )}
+      {result.linkCode && linkState !== 'off' ? (
+        linkState === 'confirming' ? (
+          <View className="gap-3">
+            <Text variant="muted">Switch this link off? Anyone you sent it to will lose access.</Text>
+            <View className="flex-row gap-3">
+              <Button
+                label="Cancel"
+                variant="secondary"
+                className="flex-1"
+                onPress={() => setLinkState('on')}
+              />
+              <Button
+                label="Switch off"
+                variant="danger"
+                className="flex-1"
+                onPress={() => void turnLinkOff()}
+              />
+            </View>
+          </View>
+        ) : (
+          <Button
+            label="Switch link off"
+            variant="ghost"
+            icon={Link2Off}
+            onPress={() => setLinkState('confirming')}
+          />
+        )
+      ) : null}
+      {linkError ? <Text className="text-sm text-danger">{linkError}</Text> : null}
       <PostSheet result={result} isVisible={isPosting} onClose={() => setPosting(false)} />
     </Card>
   );
