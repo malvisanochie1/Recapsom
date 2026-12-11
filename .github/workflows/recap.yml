@@ -15,7 +15,7 @@ on:
       minutes:
         description: Length of each full recap in minutes
         required: false
-        default: "11"
+        default: "12"
         type: string
 
 permissions:

@@ -32,7 +32,7 @@ function readOptions(): string[] {
   const recaps = Number(values.recaps);
   if (Number.isInteger(recaps) && recaps >= 1 && recaps <= 5) args.push("--recaps", String(recaps));
   const minutes = Number(values.minutes);
-  if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30) args.push("--minutes", String(minutes));
+  if (Number.isFinite(minutes) && minutes >= 10 && minutes <= 30) args.push("--minutes", String(minutes));
   return args;
 }
 

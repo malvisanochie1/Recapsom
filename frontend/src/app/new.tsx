@@ -35,7 +35,7 @@ export default function NewRecap() {
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
   const [recaps, setRecaps] = useState(3);
-  const [minutes, setMinutes] = useState(11);
+  const [minutes, setMinutes] = useState(12);
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,8 +174,8 @@ export default function NewRecap() {
             onChange={setRecaps}
           />
           <Choice
-            label="Length of each full recap"
-            options={[8, 11, 15].map((n) => ({ value: n, label: `${n} min` }))}
+            label="Length of each full recap (10 minutes minimum)"
+            options={[10, 12, 15].map((n) => ({ value: n, label: `${n} min` }))}
             value={minutes}
             onChange={setMinutes}
           />

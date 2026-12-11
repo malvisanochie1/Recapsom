@@ -24,7 +24,7 @@ on:
         default: "3"
         type: string
       minutes:
-        default: "11"
+        default: "12"
         type: string
 
 permissions:
