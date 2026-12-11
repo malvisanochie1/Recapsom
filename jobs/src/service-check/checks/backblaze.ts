@@ -22,6 +22,15 @@ interface UploadTarget {
   authorizationToken: string;
 }
 
+async function step<T>(label: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof CheckError) throw new CheckError(`${label}: ${error.message}`);
+    throw error;
+  }
+}
+
 export async function checkBackblaze(): Promise<string> {
   const keyId = requireEnv("B2_KEY_ID");
   const appKey = requireEnv("B2_APP_KEY");
@@ -46,12 +55,13 @@ export async function checkBackblaze(): Promise<string> {
   const { apiUrl } = auth.apiInfo.storageApi;
   const json = { Authorization: auth.authorizationToken, "Content-Type": "application/json" };
 
+  console.log(`  B2 sign-in: ok, bucket-limited: ${(auth.apiInfo.storageApi.allowed?.buckets ?? []).length > 0}`);
   let buckets = auth.apiInfo.storageApi.allowed?.buckets ?? [];
   if (buckets.length === 0) {
-    const listing = await requestJson<{ buckets: { bucketId: string; bucketName: string }[] }>(
+    const listing = await step("list buckets", () => requestJson<{ buckets: { bucketId: string; bucketName: string }[] }>(
       `${apiUrl}/b2api/v3/b2_list_buckets`,
       { headers: json, body: JSON.stringify({ accountId: auth.accountId }) },
-    );
+    ));
     buckets = listing.buckets.map((b) => ({ id: b.bucketId, name: b.bucketName }));
   }
 
@@ -59,13 +69,13 @@ export async function checkBackblaze(): Promise<string> {
   if (!bucket) throw new CheckError(`key cannot reach bucket "${wanted}"`);
   if (buckets.length > 1) throw new CheckError("key reaches more than one bucket; limit it to the Recapsom bucket");
 
-  const target = await requestJson<UploadTarget>(`${apiUrl}/b2api/v3/b2_get_upload_url`, {
+  const target = await step("get upload url", () => requestJson<UploadTarget>(`${apiUrl}/b2api/v3/b2_get_upload_url`, {
     headers: json,
     body: JSON.stringify({ bucketId: bucket.id }),
-  });
+  }));
   const fileName = `recapsom-check/${randomBytes(8).toString("hex")}.txt`;
   const content = Buffer.from("recapsom service check");
-  const stored = await requestJson<{ fileId: string }>(target.uploadUrl, {
+  const stored = await step("upload", () => requestJson<{ fileId: string }>(target.uploadUrl, {
     headers: {
       Authorization: target.authorizationToken,
       "X-Bz-File-Name": fileName,
@@ -73,11 +83,11 @@ export async function checkBackblaze(): Promise<string> {
       "X-Bz-Content-Sha1": createHash("sha1").update(content).digest("hex"),
     },
     body: content,
-  });
-  await requestJson(`${apiUrl}/b2api/v3/b2_delete_file_version`, {
+  }));
+  await step("delete", () => requestJson(`${apiUrl}/b2api/v3/b2_delete_file_version`, {
     headers: json,
     body: JSON.stringify({ fileName, fileId: stored.fileId }),
-  });
+  }));
   return `wrote and deleted a test file in bucket "${wanted}"`;
 }
 
