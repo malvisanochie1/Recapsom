@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Link2Off, Play, Send } from 'lucide-react-native';
+import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 
@@ -63,7 +63,15 @@ function Progress({ stage }: { stage: Stage }) {
   );
 }
 
-function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: string }) {
+function ResultCard({
+  result,
+  movieTitle,
+  jobId,
+}: {
+  result: RecapResult;
+  movieTitle: string;
+  jobId: string;
+}) {
   const [isPosting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [claimState, setClaimState] = useState<'idle' | 'confirming' | 'saved'>('idle');
@@ -106,6 +114,14 @@ function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: s
         <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
       )}
       <Button label="Post everywhere" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
+      <Button
+        label="Adjust zooms"
+        variant="secondary"
+        icon={Crosshair}
+        onPress={() =>
+          router.push({ pathname: '/job/[id]/zooms', params: { id: jobId, recap: String(result.number) } })
+        }
+      />
       <Button
         label={copied ? 'Caption copied' : 'Copy caption'}
         variant="ghost"
@@ -207,7 +223,7 @@ export default function JobScreen() {
       </Appear>
       {(data?.results ?? []).map((result, index) => (
         <Appear key={result.number} step={index + 1}>
-          <ResultCard result={result} movieTitle={job?.title ?? ''} />
+          <ResultCard result={result} movieTitle={job?.title ?? ''} jobId={id} />
         </Appear>
       ))}
     </Screen>

@@ -1,7 +1,7 @@
 import { requestJson, ServiceError } from '@/lib/http';
 
 import { bytesToBase64, sealForGitHub } from './sealed-box';
-import { STUDIO_WORKFLOW, STUDIO_WORKFLOW_PATH } from './studio-workflow';
+import { STUDIO_WORKFLOWS } from './studio-workflow';
 
 const API = 'https://api.github.com';
 const SERVICE = 'GitHub';
@@ -69,28 +69,37 @@ export async function startRecapJob(
 
 /** True when the repository already has a job workflow (the owner's does; a new friend's does not). */
 export async function hasStudioWorkflow(token: string, repo: Repo): Promise<boolean> {
-  try {
-    await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/contents/${STUDIO_WORKFLOW_PATH}`, {
-      headers: headers(token),
-    });
-    return true;
-  } catch (error) {
-    if (error instanceof ServiceError && error.status === 404) return false;
-    throw error;
+  for (const workflow of STUDIO_WORKFLOWS) {
+    try {
+      await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/contents/${workflow.path}`, {
+        headers: headers(token),
+      });
+    } catch (error) {
+      if (error instanceof ServiceError && error.status === 404) return false;
+      throw error;
+    }
   }
+  return true;
 }
 
 /** Adds the job workflow to a friend's repository. Needs Contents and Workflows write access. */
 export async function installStudioWorkflow(token: string, repo: Repo): Promise<void> {
   try {
-    await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/contents/${STUDIO_WORKFLOW_PATH}`, {
-      method: 'PUT',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: 'Add the Recapsom studio',
-        content: bytesToBase64(new TextEncoder().encode(STUDIO_WORKFLOW)),
-      }),
-    });
+    for (const workflow of STUDIO_WORKFLOWS) {
+      const url = `${API}/repos/${repo.owner}/${repo.name}/contents/${workflow.path}`;
+      const existing = await requestJson<{ sha: string }>(SERVICE, url, { headers: headers(token) }).catch(
+        () => null,
+      );
+      if (existing) continue;
+      await requestJson(SERVICE, url, {
+        method: 'PUT',
+        headers: { ...headers(token), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Add the Recapsom studio',
+          content: bytesToBase64(new TextEncoder().encode(workflow.content)),
+        }),
+      });
+    }
   } catch (error) {
     if (error instanceof ServiceError && (error.status === 403 || error.status === 404)) {
       throw new ServiceError(
@@ -101,4 +110,20 @@ export async function installStudioWorkflow(token: string, repo: Repo): Promise<
     }
     throw error;
   }
+}
+
+export async function startRerender(
+  token: string,
+  repo: Repo,
+  inputs: { job: string; recap: number },
+): Promise<void> {
+  await requestJson(
+    SERVICE,
+    `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/rerender.yml/dispatches`,
+    {
+      method: 'POST',
+      headers: { ...headers(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main', inputs: { job: inputs.job, recap: String(inputs.recap) } }),
+    },
+  );
 }

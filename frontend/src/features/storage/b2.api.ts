@@ -54,7 +54,7 @@ export function call<T>(session: { token: string; apiUrl: string }, name: string
   });
 }
 
-function fileUrl(session: B2Session, name: string): string {
+export function fileUrl(session: B2Session, name: string): string {
   return `${session.downloadUrl}/file/${encodeURIComponent(session.bucketName)}/${name
     .split('/')
     .map(encodeURIComponent)
@@ -87,4 +87,14 @@ export async function writeJson(session: B2Session, name: string, data: unknown)
     },
     body,
   });
+}
+
+/** A short-lived key that opens every file under `prefix`, for showing private images. */
+export async function signedFolder(session: B2Session, prefix: string, seconds = 3600): Promise<string> {
+  const reply = await call<{ authorizationToken: string }>(session, 'b2_get_download_authorization', {
+    bucketId: session.bucketId,
+    fileNamePrefix: prefix,
+    validDurationInSeconds: seconds,
+  });
+  return reply.authorizationToken;
 }

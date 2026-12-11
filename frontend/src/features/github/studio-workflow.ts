@@ -2,8 +2,6 @@
  * The job workflow a shared studio runs. It uses the compiled engine image, so a friend's
  * repository never contains or downloads the engine's source.
  */
-export const STUDIO_WORKFLOW_PATH = '.github/workflows/recap.yml';
-
 const SECRET_NAMES = [
   'GROQ_API_KEY',
   'GEMINI_API_KEY',
@@ -14,7 +12,7 @@ const SECRET_NAMES = [
   'TELEGRAM_CHAT_ID',
 ];
 
-export const STUDIO_WORKFLOW = `name: Recap
+const RECAP_WORKFLOW = `name: Recap
 
 on:
   workflow_dispatch:
@@ -59,3 +57,42 @@ ${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join(
           fi
           [ "$code" = "0" ]
 `;
+
+const RERENDER_WORKFLOW = `name: Re-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: string
+      recap:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rerender
+  cancel-in-progress: false
+
+jobs:
+  rerender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Re-render
+        env:
+${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n')}
+          JOB: \${{ inputs.job }}
+          RECAP: \${{ inputs.recap }}
+        run: |
+          docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} \\
+            ghcr.io/malvisanochie1/recapsom-engine:latest rerender --job "$JOB" --recap "$RECAP"
+`;
+
+export const STUDIO_WORKFLOWS = [
+  { path: '.github/workflows/recap.yml', content: RECAP_WORKFLOW },
+  { path: '.github/workflows/rerender.yml', content: RERENDER_WORKFLOW },
+];
