@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, Copy, Play, Send } from 'lucide-react-native';
+import { Ban, Check, Copy, Play, Send } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
 
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
+import { blockMovie } from '@/features/jobs/blocklist';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import type { RecapResult, Stage } from '@/features/jobs/jobs.types';
@@ -59,9 +60,15 @@ function Progress({ stage }: { stage: Stage }) {
   );
 }
 
-function ResultCard({ result }: { result: RecapResult }) {
+function ResultCard({ result, movieTitle }: { result: RecapResult; movieTitle: string }) {
   const [isPosting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [claimState, setClaimState] = useState<'idle' | 'confirming' | 'saved'>('idle');
+
+  const reportClaim = async () => {
+    await blockMovie(movieTitle, `Recap "${result.title}" was claimed`);
+    setClaimState('saved');
+  };
   return (
     <Card className="gap-4">
       <View className="gap-1">
@@ -88,6 +95,36 @@ function ResultCard({ result }: { result: RecapResult }) {
           setCopied(true);
         }}
       />
+      {claimState === 'saved' ? (
+        <Text variant="muted">Noted. Recapsom will warn you before using this movie again.</Text>
+      ) : claimState === 'confirming' ? (
+        <View className="gap-3">
+          <Text variant="muted">
+            Mark this movie as claimed? New jobs will warn you before using it again.
+          </Text>
+          <View className="flex-row gap-3">
+            <Button
+              label="Cancel"
+              variant="secondary"
+              className="flex-1"
+              onPress={() => setClaimState('idle')}
+            />
+            <Button
+              label="Yes, mark it"
+              variant="danger"
+              className="flex-1"
+              onPress={() => void reportClaim()}
+            />
+          </View>
+        </View>
+      ) : (
+        <Button
+          label="This got claimed"
+          variant="ghost"
+          icon={Ban}
+          onPress={() => setClaimState('confirming')}
+        />
+      )}
       <PostSheet result={result} isVisible={isPosting} onClose={() => setPosting(false)} />
     </Card>
   );
@@ -121,7 +158,7 @@ export default function JobScreen() {
       </Appear>
       {(data?.results ?? []).map((result, index) => (
         <Appear key={result.number} step={index + 1}>
-          <ResultCard result={result} />
+          <ResultCard result={result} movieTitle={job?.title ?? ''} />
         </Appear>
       ))}
     </Screen>

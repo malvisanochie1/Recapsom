@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router } from 'expo-router';
 import { Film, Link2, Play } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -13,6 +13,7 @@ import { Choice } from '@/components/ui/Choice';
 import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
+import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
 import { createJob, newUploadName, storage, type MovieSource } from '@/features/jobs/jobs.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
@@ -38,6 +39,13 @@ export default function NewRecap() {
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blocklist, setBlocklist] = useState<Awaited<ReturnType<typeof loadBlocklist>>>([]);
+
+  useEffect(() => {
+    loadBlocklist().then(setBlocklist, () => setBlocklist([]));
+  }, []);
+
+  const blocked = findBlocked(blocklist, title);
 
   const pick = async () => {
     setError(null);
@@ -102,12 +110,19 @@ export default function NewRecap() {
       }
     >
       <Appear>
-        <Input
-          label="Movie name (only you see this)"
-          placeholder="e.g. Parasite"
-          value={title}
-          onChangeText={setTitle}
-        />
+        <View className="gap-2">
+          <Input
+            label="Movie name (only you see this)"
+            placeholder="e.g. Parasite"
+            value={title}
+            onChangeText={setTitle}
+          />
+          {blocked ? (
+            <Text className="text-sm text-danger">
+              A recap of this movie was claimed before. Consider another movie.
+            </Text>
+          ) : null}
+        </View>
       </Appear>
       <Appear step={1}>
         <Card className="gap-4">
