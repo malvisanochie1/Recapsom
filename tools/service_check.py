@@ -228,12 +228,12 @@ def check_backblaze() -> str:
     if not buckets:
         raise CheckError("key works but there is no bucket to store videos in")
 
-    bucket = next((b for b in buckets if "recap" in (b.get("name") or "").lower()), None)
-    if bucket is None and len(buckets) == 1:
-        bucket = buckets[0]
+    wanted = env("B2_BUCKET_NAME")
+    bucket = next((b for b in buckets if b.get("name") == wanted), None)
     if bucket is None:
-        names = ", ".join(b.get("name") or "?" for b in buckets)
-        return f"key works; several buckets ({names}), none named for Recapsom, so no write test"
+        raise CheckError(f"key cannot reach bucket \"{wanted}\"")
+    if len(buckets) > 1:
+        raise CheckError("key reaches more than one bucket; limit it to the Recapsom bucket")
 
     upload = http_json(
         f"{api_url}/b2api/v3/b2_get_upload_url",
