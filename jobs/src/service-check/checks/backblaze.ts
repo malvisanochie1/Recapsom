@@ -1,8 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import { ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+
 import { requireEnv } from "../../lib/env.js";
 import { CheckError } from "../../lib/errors.js";
 import { requestJson } from "../../lib/http.js";
+
+const S3_REGION = "eu-central-003";
 
 interface Bucket {
   id: string;
@@ -28,9 +32,17 @@ export async function checkBackblaze(): Promise<string> {
   );
 
   const basic = Buffer.from(`${keyId}:${appKey}`).toString("base64");
-  const auth = await requestJson<Authorization>("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", {
-    headers: { Authorization: `Basic ${basic}` },
-  });
+  let auth: Authorization;
+  try {
+    auth = await requestJson<Authorization>("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", {
+      headers: { Authorization: `Basic ${basic}` },
+    });
+  } catch (error) {
+    if (error instanceof CheckError && error.message.startsWith("HTTP 401")) {
+      throw new CheckError(`${error.message}; second opinion: ${await diagnosePair(keyId, appKey, wanted)}`);
+    }
+    throw error;
+  }
   const { apiUrl } = auth.apiInfo.storageApi;
   const json = { Authorization: auth.authorizationToken, "Content-Type": "application/json" };
 
@@ -67,4 +79,31 @@ export async function checkBackblaze(): Promise<string> {
     body: JSON.stringify({ fileName, fileId: stored.fileId }),
   });
   return `wrote and deleted a test file in bucket "${wanted}"`;
+}
+
+/**
+ * Asks Backblaze's S3 endpoint which half of the key pair it rejects.
+ * Only the error name is reported, never the values.
+ */
+async function diagnosePair(keyId: string, appKey: string, bucket: string): Promise<string> {
+  const client = new S3Client({
+    region: S3_REGION,
+    endpoint: `https://s3.${S3_REGION}.backblazeb2.com`,
+    credentials: { accessKeyId: keyId, secretAccessKey: appKey },
+  });
+  try {
+    await client.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }));
+    return "S3 accepts this pair, so the native sign-in is the problem";
+  } catch (error) {
+    const name = (error as { name?: string }).name ?? "unknown";
+    const meaning: Record<string, string> = {
+      InvalidAccessKeyId: "keyID not found",
+      SignatureDoesNotMatch: "keyID exists but the applicationKey is wrong",
+      AccessDenied: "pair is valid but cannot reach this bucket",
+      NoSuchBucket: "pair is valid but the bucket name is wrong",
+    };
+    return `${name} (${meaning[name] ?? "unrecognised"})`;
+  } finally {
+    client.destroy();
+  }
 }
