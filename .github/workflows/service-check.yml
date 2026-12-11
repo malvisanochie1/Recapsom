@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: jobs
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
 
@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: jobs/package-lock.json
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install tools
         run: |
