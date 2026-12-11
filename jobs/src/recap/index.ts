@@ -1,0 +1,50 @@
+/**
+ * Runs one recap job with the engine and makes sure the owner always hears the outcome.
+ * Usage: npm run recap -- --job <id> [--recaps 3] [--minutes 11]
+ */
+import { spawn } from "node:child_process";
+import { parseArgs } from "node:util";
+
+import { sendMessage } from "../lib/telegram.js";
+
+const JOB_PATTERN = /^(archive:[A-Za-z0-9._-]{1,100}|[A-Za-z0-9_-]{6,64})$/;
+const ENGINE_REPORTED = 2;
+
+function readOptions(): string[] {
+  const { values } = parseArgs({
+    options: {
+      job: { type: "string" },
+      recaps: { type: "string" },
+      minutes: { type: "string" },
+    },
+  });
+  if (!values.job || !JOB_PATTERN.test(values.job)) {
+    throw new Error("a valid --job is required");
+  }
+  const args = ["run", "--job", values.job];
+  const recaps = Number(values.recaps);
+  if (Number.isInteger(recaps) && recaps >= 1 && recaps <= 5) args.push("--recaps", String(recaps));
+  const minutes = Number(values.minutes);
+  if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30) args.push("--minutes", String(minutes));
+  return args;
+}
+
+function runEngine(args: string[]): Promise<number> {
+  return new Promise((resolve) => {
+    const engine = spawn("recapsom", args, { stdio: "inherit", env: process.env });
+    engine.on("error", () => resolve(1));
+    engine.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
+async function main(): Promise<void> {
+  const code = await runEngine(readOptions());
+  if (code !== 0 && code !== ENGINE_REPORTED) {
+    await sendMessage("❌ Recapsom could not start the job. Check the keys in Settings, then run it again.").catch(
+      () => undefined,
+    );
+  }
+  process.exitCode = code === 0 ? 0 : 1;
+}
+
+await main();
