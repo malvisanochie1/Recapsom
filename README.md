@@ -1,0 +1,131 @@
+<div align="center">
+
+<img src="docs/icon.webp" width="96" alt="Recapsom icon" />
+
+# Recapsom
+
+**One movie in. Several gripping, lesson-driven recaps out.**
+
+![Android](https://img.shields.io/badge/Android-first-0B0B0D?logo=android&logoColor=E8B04A)
+![Expo](https://img.shields.io/badge/Expo-SDK%2058-0B0B0D?logo=expo&logoColor=E8B04A)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-0B0B0D?logo=typescript&logoColor=E8B04A)
+![Version](https://img.shields.io/badge/version-1.0.0-0B0B0D)
+
+</div>
+
+<table align="center">
+  <tr>
+    <td><img src="docs/screenshots/welcome.webp" width="200" alt="Welcome" /></td>
+    <td><img src="docs/screenshots/setup.webp" width="200" alt="Setup" /></td>
+    <td><img src="docs/screenshots/studio.webp" width="200" alt="Studio" /></td>
+    <td><img src="docs/screenshots/recaps.webp" width="200" alt="Recaps" /></td>
+  </tr>
+</table>
+
+## About
+
+Recapsom turns a movie you have the right to use into ready-to-post recap videos. It studies the film once, finds
+its deepest and most relatable lessons, and tells the whole story through each one: a full landscape recap for
+YouTube and Facebook, and a vertical teaser for TikTok, Instagram and X. The heavy work runs in the cloud, so the
+phone only starts jobs and plays the results.
+
+## Features
+
+| | |
+| --- | --- |
+| **Studied once, cut many times** | One pass over every shot and line of dialogue feeds every recap made from that movie. |
+| **Hooked in the first breath** | Scripts open on the twist, keep a curiosity gap every minute, and end on one quotable line. |
+| **Real moments, real sound** | Short clips play with their original audio; the rest is footage under the narration. |
+| **A camera that follows the story** | Slow, eased zooms glide toward whatever the narration is talking about. |
+| **Built-in copyright care** | Short cuts, out of film order, little original sound, no music, and a risk meter on every recap. |
+| **Private links** | A watch page with both cuts and download buttons, behind a 32-character code that expires. |
+| **Keys checked live** | Each key is verified as you paste it, kept in the phone's Keystore, and saved encrypted to GitHub. |
+| **Fingerprint lock** | Optional lock after five minutes away. |
+
+## How it works
+
+1. Set up once: paste five keys; each one is checked live and saved encrypted to your GitHub.
+2. Add a movie from your phone (resumable upload) or by link, and pick how many recaps.
+3. GitHub Actions studies the movie, writes and voices each recap, and renders both cuts.
+4. Each finished recap arrives on Telegram with its watch link, titles, description and tags.
+5. Watch, download, and post.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| App | Expo SDK 58, React Native, expo-router, TypeScript (strict) |
+| UI | NativeWind 4, Tailwind 3.4, lucide icons, Inter |
+| Motion | Reanimated 4 |
+| State | zustand (persisted), TanStack Query |
+| Security | expo-secure-store, expo-local-authentication, libsodium sealed boxes for GitHub secrets |
+| Jobs | GitHub Actions, Node 22 runners (TypeScript) |
+| Storage | Backblaze B2 (private bucket, signed links) |
+| Delivery | Telegram bot |
+| Build | EAS Build (APK), EAS Update (over the air) |
+
+## Project structure
+
+```
+Recapsom/
+├── frontend/          Expo app (Android, iOS, web)
+│   └── src/
+│       ├── app/           screens and navigation
+│       ├── features/      setup, jobs, storage, github, posting, security
+│       ├── components/    ui, layout, motion
+│       └── theme/         colours, fonts, motion
+├── backend/           job runners and service checks (TypeScript)
+├── docs/              icon and screenshots
+└── .github/workflows/ recap, service check, APK build, OTA updates
+```
+
+## Getting started
+
+**Prerequisites:** Node 22 and an Android phone, or a browser for the web build.
+
+```bash
+cd frontend
+npm ci
+npm run web        # or: npm run android
+```
+
+Open the app, follow **Set up your studio**, and paste each key when asked. Nothing is read from `.env` files;
+every key goes in through the app.
+
+## Build and release
+
+| Workflow | What it does |
+| --- | --- |
+| **Setup Expo project** | Run once to link the app to your Expo account. |
+| **Build Android APK** | Builds an installable APK in the cloud and prints the download link. |
+| **Publish OTA update** | Runs on every push to `frontend/` and updates installed apps over the air. |
+| **Recap** | Makes recaps for one job (started by the app). |
+| **Service check** | Tests every key and service end to end and reports to Telegram. |
+
+Bump `version` in `frontend/app.json` for native changes, then run **Build Android APK** again.
+
+## Configuration
+
+Repository secrets, written by the app during setup:
+
+| Name | Description | Example |
+| --- | --- | --- |
+| `GROQ_API_KEY` | Speech-to-text | `gsk_…` |
+| `GEMINI_API_KEY` | Vision and writing | `AIza…` |
+| `B2_KEY_ID` | Backblaze key ID, limited to one bucket | `003…` |
+| `B2_APP_KEY` | Backblaze application key | `K003…` |
+| `B2_BUCKET_NAME` | Private bucket for movies and videos | `recapsom-videos` |
+| `TELEGRAM_BOT_TOKEN` | Bot that delivers links | `123456:ABC…` |
+| `TELEGRAM_CHAT_ID` | Your chat with the bot | `123456789` |
+| `ENGINE_REPO_TOKEN` | Read-only access to the studio engine | `github_pat_…` |
+| `EXPO_TOKEN` | Cloud builds and updates | from expo.dev |
+
+## Roadmap
+
+- One-tap posting to YouTube, Facebook, Instagram, TikTok and X as each platform approves the app.
+- A daily movie suggestion, and a blocklist that learns from claims.
+- Your own narration voice as an optional add-on.
+
+## License
+
+All rights reserved.

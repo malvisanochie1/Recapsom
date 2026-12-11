@@ -78,25 +78,16 @@ function ResultCard({ result }: { result: RecapResult }) {
         />
       </View>
       <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
-      <View className="flex-row gap-3">
-        <Button
-          label={copied ? 'Copied' : 'Copy caption'}
-          variant="secondary"
-          icon={Copy}
-          className="flex-1"
-          onPress={async () => {
-            await Clipboard.setStringAsync(caption(result));
-            setCopied(true);
-          }}
-        />
-        <Button
-          label="Post everywhere"
-          variant="secondary"
-          icon={Send}
-          className="flex-1"
-          onPress={() => setPosting(true)}
-        />
-      </View>
+      <Button label="Post everywhere" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
+      <Button
+        label={copied ? 'Caption copied' : 'Copy caption'}
+        variant="ghost"
+        icon={Copy}
+        onPress={async () => {
+          await Clipboard.setStringAsync(caption(result));
+          setCopied(true);
+        }}
+      />
       <PostSheet result={result} isVisible={isPosting} onClose={() => setPosting(false)} />
     </Card>
   );
