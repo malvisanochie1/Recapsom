@@ -20,6 +20,11 @@ const CHECKS: [name: string, run: () => Promise<string>][] = [
   ["Backblaze B2", checkBackblaze],
 ];
 
+/** Public log line: service name and outcome only. */
+function logLine(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
 interface Result {
   name: string;
   ok: boolean;
@@ -36,24 +41,24 @@ async function runChecks(): Promise<Result[]> {
       results.push({ name, ok: false, detail });
     }
     const last = results.at(-1)!;
-    console.log(last.ok ? `${name}: pass` : `${name}: FAIL (${last.detail})`);
+    logLine(last.ok ? `${name}: pass` : `${name}: FAIL (${last.detail})`);
   }
   return results;
 }
 
-async function report(results: Result[]): Promise<boolean> {
+async function sendReport(results: Result[]): Promise<boolean> {
   const lines = results.map((r) => `${r.ok ? "✅" : "❌"} ${r.name}\n   ${r.detail}`);
   try {
     await sendMessage(["Recapsom service check", "", ...lines].join("\n"));
     if (existsSync(paths.voice)) await sendAudio(paths.voice, "Recapsom voice check");
-    console.log("Telegram: pass");
+    logLine("Telegram: pass");
     return true;
   } catch (error) {
-    console.log(`Telegram: FAIL (${error instanceof CheckError ? error.message : "unexpected"})`);
+    logLine(`Telegram: FAIL (${error instanceof CheckError ? error.message : "unexpected"})`);
     return false;
   }
 }
 
 const results = await runChecks();
-const delivered = await report(results);
+const delivered = await sendReport(results);
 process.exitCode = delivered && results.every((r) => r.ok) ? 0 : 1;
