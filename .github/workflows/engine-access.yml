@@ -1,0 +1,25 @@
+name: Engine access check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pull private engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: engine
+          persist-credentials: false
+
+      - name: Confirm and discard
+        run: |
+          test -f engine/README.md && echo "Engine access: pass"
+          rm -rf engine
