@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.recapsom.app",
+      "sha256_cert_fingerprints": [
+        "CE:RT:IF:IC:AT:E :SH:A-:25:6 :DI:GE:ST"
+      ]
+    }
+  }
+]
