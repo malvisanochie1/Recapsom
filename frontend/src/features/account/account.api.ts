@@ -29,6 +29,7 @@ import {
 
 const STUDIO_KEY = 'recapsom.account.studio';
 const IMPORT_KEY = 'recapsom.account.import';
+const PENDING_KEY = 'recapsom.account.pending';
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
 interface StudioRow {
@@ -39,7 +40,10 @@ interface StudioRow {
 }
 
 export class AccountError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code = '',
+  ) {
     super(message);
     this.name = 'AccountError';
   }
@@ -51,7 +55,7 @@ function explain(error: { code?: string; status?: number; message?: string } | n
   if (code === 'invalid_credentials') return new AccountError('That email and password do not match.');
   if (code === 'user_already_exists' || code === 'email_exists')
     return new AccountError('That email already has an account. Log in instead.');
-  if (code === 'email_not_confirmed') return new AccountError('Confirm your email first, then log in.');
+  if (code === 'email_not_confirmed') return new AccountError('Confirm your email first.', code);
   if (code === 'weak_password') return new AccountError('Choose a longer, less common password.');
   if (code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit' || error?.status === 429)
     return new AccountError('Too many tries. Wait a few minutes, then try again.');
@@ -118,7 +122,7 @@ async function applyValues(values: Record<string, string>): Promise<void> {
  * brings its keys onto this device, and pulls the job list. Keys already on this device go up
  * into a new account, so an owner who set up before accounts existed never re-enters them.
  */
-async function enterStudio(password: string): Promise<void> {
+export async function enterStudio(password: string): Promise<void> {
   const id = await userId();
   const row = await readStudio(id);
   const local = await loadValues();
@@ -170,16 +174,108 @@ export async function logIn(email: string, password: string): Promise<void> {
   await enterStudio(password);
 }
 
+interface PendingStudio {
+  email: string;
+  studioKey: string;
+  wrappedKey: WrappedKey;
+  vault: Sealed | null;
+}
+
 /** Returns true when the account is ready now, false when the email must be confirmed first. */
 export async function createAccount(email: string, password: string): Promise<boolean> {
   const { data, error } = await supabase().auth.signUp({
     email: email.trim(),
     password,
-    options: { emailRedirectTo: WEB_ORIGIN },
+    options: { emailRedirectTo: `${WEB_ORIGIN}/auth/confirm` },
   });
   if (error) throw explain(error);
-  if (!data.session) return false;
-  await enterStudio(password);
+  if (data.session) {
+    await enterStudio(password);
+    return true;
+  }
+  // Waiting for the Confirm email button. The studio is prepared now, while the password is known,
+  // so tapping the button on this device opens the account without asking for it again.
+  const studioKey = newStudioKey();
+  const isLocalComplete = isSetupComplete(useSetupStore.getState());
+  const pending: PendingStudio = {
+    email: email.trim().toLowerCase(),
+    studioKey: bytesToBase64(studioKey),
+    wrappedKey: wrapStudioKey(studioKey, password),
+    vault: isLocalComplete ? sealValues(await loadValues(), studioKey) : null,
+  };
+  await writeSecret(PENDING_KEY, JSON.stringify(pending));
+  return false;
+}
+
+export async function resendConfirmation(email: string): Promise<void> {
+  const { error } = await supabase().auth.resend({
+    type: 'signup',
+    email: email.trim(),
+    options: { emailRedirectTo: `${WEB_ORIGIN}/auth/confirm` },
+  });
+  if (error) throw explain(error);
+}
+
+export type LinkResult =
+  { kind: 'signedIn'; email: string; type: string } | { kind: 'expired' } | { kind: 'missing' };
+
+/** Reads the sign-in carried by an email button's link and starts the session from it. */
+export async function signInFromLink(url: string | null): Promise<LinkResult> {
+  const fragment = url?.includes('#') ? url.slice(url.indexOf('#') + 1) : '';
+  const query = url?.includes('?') ? url.slice(url.indexOf('?') + 1).split('#')[0] : '';
+  const params = new URLSearchParams(`${query}&${fragment}`);
+  if (params.get('error_code') || params.get('error')) return { kind: 'expired' };
+  const accessToken = params.get('access_token');
+  const refreshToken = params.get('refresh_token');
+  if (accessToken && refreshToken) {
+    const { data, error } = await supabase().auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error || !data.session) return { kind: 'expired' };
+    return { kind: 'signedIn', email: data.session.user.email ?? '', type: params.get('type') ?? '' };
+  }
+  const { data } = await supabase().auth.getSession();
+  if (data.session)
+    return { kind: 'signedIn', email: data.session.user.email ?? '', type: params.get('type') ?? '' };
+  return { kind: 'missing' };
+}
+
+/** The 6-digit code from the same email, for when the button is on another device. */
+export async function verifyCode(email: string, code: string, type: 'signup' | 'recovery'): Promise<void> {
+  const token = code.replace(/\D/g, '');
+  if (token.length < 6 || token.length > 10) throw new AccountError('Type the code from the email.');
+  const { data, error } = await supabase().auth.verifyOtp({ email: email.trim(), token, type });
+  if (error || !data.session) {
+    if (error?.code === 'otp_expired')
+      throw new AccountError('That code has expired or is wrong. Send a new email.');
+    throw explain(error);
+  }
+}
+
+/**
+ * After the Confirm email button: uses the studio prepared at sign-up on this device. Returns
+ * false when this device has nothing prepared (the button was opened elsewhere), so the password
+ * is needed once.
+ */
+export async function finishSignUp(): Promise<boolean> {
+  const raw = await readSecret(PENDING_KEY);
+  const email = (await currentEmail())?.toLowerCase();
+  if (!raw || !email) return false;
+  const pending = JSON.parse(raw) as PendingStudio;
+  if (pending.email !== email) return false;
+  const id = await userId();
+  if (await readStudio(id)) {
+    await deleteSecret(PENDING_KEY);
+    return false;
+  }
+  const { error } = await supabase()
+    .from('studios')
+    .insert({ user_id: id, wrapped_key: pending.wrappedKey, vault: pending.vault });
+  if (error) throw explain(error);
+  await writeSecret(STUDIO_KEY, pending.studioKey);
+  await deleteSecret(PENDING_KEY);
+  if (pending.vault) await applyValues(openValues(pending.vault, base64ToBytes(pending.studioKey)));
   return true;
 }
 
@@ -190,10 +286,11 @@ export async function sendPasswordReset(email: string): Promise<void> {
   if (error) throw explain(error);
 }
 
+/** Saves the new password, then opens the studio with it (keys on this device carry over). */
 export async function setNewPassword(password: string): Promise<void> {
   const { error } = await supabase().auth.updateUser({ password });
   if (error) throw explain(error);
-  await supabase().auth.signOut();
+  await enterStudio(password);
 }
 
 /** Saves this device's keys into the account, locked. Called whenever the keys change. */
@@ -209,7 +306,12 @@ export async function logOut(): Promise<void> {
     await supabase()
       .auth.signOut()
       .catch(() => undefined);
-  await Promise.all([clearValues(), deleteSecret(STUDIO_KEY), deleteSecret(IMPORT_KEY)]);
+  await Promise.all([
+    clearValues(),
+    deleteSecret(STUDIO_KEY),
+    deleteSecret(IMPORT_KEY),
+    deleteSecret(PENDING_KEY),
+  ]);
   useSetupStore.getState().reset();
   useJobsStore.getState().clear();
 }

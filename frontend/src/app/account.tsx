@@ -10,10 +10,12 @@ import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Text } from '@/components/ui/Text';
 import {
+  AccountError,
   checkEmail,
   checkPassword,
   createAccount,
   logIn,
+  resendConfirmation,
   sendPasswordReset,
 } from '@/features/account/account.api';
 import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
@@ -27,7 +29,10 @@ const TITLES: Record<Mode, { title: string; body: string }> = {
     title: 'Create your account',
     body: 'Set up your studio once. Your keys are locked with your password before they leave this device.',
   },
-  forgot: { title: 'Reset your password', body: 'We will email you a link to choose a new password.' },
+  forgot: {
+    title: 'Reset your password',
+    body: 'We will email you a Reset password button and a code. Use whichever is easier.',
+  },
 };
 
 export default function Account() {
@@ -37,12 +42,10 @@ export default function Account() {
   const [confirm, setConfirm] = useState('');
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const switchTo = (next: Mode) => {
     setMode(next);
     setError(null);
-    setNotice(null);
   };
 
   const enter = () => router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
@@ -58,22 +61,23 @@ export default function Account() {
     }
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       if (mode === 'login') {
         await logIn(email, password);
         enter();
       } else if (mode === 'create') {
         if (await createAccount(email, password)) enter();
-        else {
-          setNotice('Check your email to confirm your account, then log in.');
-          switchTo('login');
-        }
+        else router.push({ pathname: '/auth/confirm', params: { email: email.trim() } });
       } else {
         await sendPasswordReset(email);
-        setNotice('If that email has an account, a reset link is on its way.');
+        router.push({ pathname: '/auth/reset', params: { email: email.trim() } });
       }
     } catch (caught) {
+      if (caught instanceof AccountError && caught.code === 'email_not_confirmed') {
+        await resendConfirmation(email).catch(() => undefined);
+        router.push({ pathname: '/auth/confirm', params: { email: email.trim() } });
+        return;
+      }
       setError(errorMessage(caught));
     } finally {
       setPassword('');
@@ -134,7 +138,6 @@ export default function Account() {
             />
           ) : null}
           {error ? <Text className="text-sm text-danger">{error}</Text> : null}
-          {notice ? <Text className="text-sm text-gold">{notice}</Text> : null}
           <Button
             label={mode === 'login' ? 'Log in' : mode === 'create' ? 'Create account' : 'Send reset link'}
             icon={mode === 'create' ? UserPlus : LogIn}

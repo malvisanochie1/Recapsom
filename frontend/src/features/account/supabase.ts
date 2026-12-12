@@ -1,7 +1,6 @@
 import 'react-native-url-polyfill/auto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { Platform } from 'react-native';
 
 import { hasAccounts, SUPABASE_KEY, SUPABASE_URL } from './config';
 import { sessionStorage } from './session-storage';
@@ -15,7 +14,9 @@ export function supabase(): SupabaseClient {
       storage: sessionStorage,
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: Platform.OS === 'web',
+      // Email-button links are read by the auth screens themselves, the same way on phone and web.
+      detectSessionInUrl: false,
+      flowType: 'implicit',
     },
   });
   return client;

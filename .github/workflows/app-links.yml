@@ -1,0 +1,40 @@
+name: Link the website to the app
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - uses: expo/expo-github-action@v8
+        with: { eas-version: latest, token: "${{ secrets.EXPO_TOKEN }}" }
+      - run: npm ci --silent
+      - name: Read the app's signing fingerprint from the latest APK
+        run: |
+          eas build:list --platform android --status finished --limit 1 --json --non-interactive > builds.json
+          URL=$(node -p "require('./builds.json')[0].artifacts.buildUrl")
+          curl -sSfL "$URL" -o app.apk
+          FINGERPRINT=$(keytool -printcert -jarfile app.apk | awk '/SHA256:/ {print $2; exit}')
+          [ -n "$FINGERPRINT" ] || { echo "No fingerprint found"; exit 1; }
+          PACKAGE=$(node -p "require('./app.json').expo.android.package")
+          mkdir -p public/.well-known
+          node -e "
+            const [pkg, fp] = process.argv.slice(1);
+            const links = [{ relation: ['delegate_permission/common.handle_all_urls'],
+              target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: [fp] } }];
+            require('fs').writeFileSync('public/.well-known/assetlinks.json', JSON.stringify(links, null, 2) + '\n');
+          " "$PACKAGE" "$FINGERPRINT"
+          rm -f app.apk builds.json
+          echo "Linked $PACKAGE"
+      - name: Save
+        run: |
+          git config user.name "malvisanochie1"
+          git config user.email "malvisanochie1@users.noreply.github.com"
+          git add public/.well-known/assetlinks.json
+          git diff --cached --quiet || git commit -m "Link the website to the Android app"
+          git push
