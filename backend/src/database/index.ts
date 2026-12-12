@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { CheckError } from "../lib/errors.js";
-import { runSql, updateAuthConfig } from "../lib/supabase-admin.js";
+import { readAuthConfig, runSql, updateAuthConfig } from "../lib/supabase-admin.js";
 
 const SITE = "https://recapsom.expo.app";
 
@@ -34,6 +34,12 @@ async function main(): Promise<void> {
   await runSql(schema);
   console.log("Tables and access rules are in place.");
 
+  await readAuthConfig().catch((error: unknown) => {
+    throw new CheckError(`reading login settings: ${error instanceof CheckError ? error.message : "unexpected"}`);
+  });
+  await updateAuthConfig({ site_url: SITE }).catch((error: unknown) => {
+    throw new CheckError(`changing the site address: ${error instanceof CheckError ? error.message : "unexpected"}`);
+  });
   const email = emailSettings();
   const template = (name: string) => readFile(new URL(`../../database/emails/${name}.html`, import.meta.url), "utf8");
   await updateAuthConfig({
