@@ -9,7 +9,8 @@
   "scripts": {
     "service-check": "tsx src/service-check/index.ts",
     "typecheck": "tsc --noEmit",
-    "recap": "tsx src/recap/index.ts"
+    "recap": "tsx src/recap/index.ts",
+    "voice-samples": "tsx src/voice-samples/index.ts"
   },
   "dependencies": {
     "msedge-tts": "^2.1.1"

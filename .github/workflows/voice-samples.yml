@@ -1,0 +1,31 @@
+name: Make voice samples
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Record samples
+        working-directory: backend
+        run: |
+          npm ci --silent
+          npm run --silent voice-samples -- ../frontend/assets/voices
+      - name: Save them to the app
+        run: |
+          git config user.name "malvisanochie1"
+          git config user.email "malvisanochie1@users.noreply.github.com"
+          git add frontend/assets/voices
+          git diff --cached --quiet || git commit -m "Add narrator voice samples"
+          git push
