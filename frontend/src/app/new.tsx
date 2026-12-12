@@ -19,13 +19,13 @@ import { createJob, newUploadName, storage, type MovieSource } from '@/features/
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import {
   DEFAULT_MINUTES,
-  DEFAULT_SPEED,
   DEFAULT_VOICE,
   MAX_MINUTES,
   MIN_MINUTES,
   MAX_SPEED,
   MIN_SPEED,
   SPEED_STEP,
+  startingSpeed,
   VOICES,
   type Voice,
 } from '@/features/jobs/narration';
@@ -34,12 +34,18 @@ import { errorMessage } from '@/lib/http';
 
 type SourceKind = 'file' | 'link';
 
-function lengthHint(minutes: number, factor: number): string {
-  const story = Math.round(minutes * factor * 10) / 10;
-  const note = factor === 1 ? '' : ` That's about ${story} minutes of story, told at ${factor.toFixed(1)}x.`;
-  const ads = minutes < 8 ? ' Under 8 minutes, YouTube shows no mid-roll ads.' : '';
-  return `The finished video runs ${minutes} minutes.${note}${ads}`;
+function storyNote(minutes: number, speed: number | null): string {
+  if (speed === null) return " The story is written to fit each voice's speed.";
+  if (speed === 1) return '';
+  const story = Math.round(minutes * speed * 10) / 10;
+  return ` That's about ${story} minutes of story, told at ${speed.toFixed(1)}x.`;
 }
+
+function lengthHint(minutes: number, speed: number | null): string {
+  const ads = minutes < 8 ? ' Under 8 minutes, YouTube shows no mid-roll ads.' : '';
+  return `The finished video runs ${minutes} minutes.${storyNote(minutes, speed)}${ads}`;
+}
+
 const canUploadFiles = Platform.OS !== 'web';
 
 interface PickedFile {
@@ -57,7 +63,7 @@ export default function NewRecap() {
   const [recaps, setRecaps] = useState(3);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [voice, setVoice] = useState<Voice>(DEFAULT_VOICE);
-  const [speed, setSpeed] = useState(DEFAULT_SPEED);
+  const [speed, setSpeed] = useState<number | null>(startingSpeed(DEFAULT_VOICE));
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,21 +219,28 @@ export default function NewRecap() {
             label="Narrator voice"
             options={VOICES.map((v) => ({ value: v.value, label: v.label }))}
             value={voice}
-            onChange={setVoice}
+            onChange={(next) => {
+              setVoice(next);
+              setSpeed(startingSpeed(next));
+            }}
           />
           {voice === 'mix' ? (
             <Text variant="muted">Each recap in this job gets a different voice.</Text>
           ) : null}
-          <Stepper
-            label="Narration speed"
-            value={speed}
-            min={MIN_SPEED}
-            max={MAX_SPEED}
-            step={SPEED_STEP}
-            decimals={1}
-            unit="x"
-            onChange={setSpeed}
-          />
+          {speed === null ? (
+            <Text variant="muted">Each voice speaks at its own starting speed.</Text>
+          ) : (
+            <Stepper
+              label="Narration speed"
+              value={speed}
+              min={MIN_SPEED}
+              max={MAX_SPEED}
+              step={SPEED_STEP}
+              decimals={1}
+              unit="x"
+              onChange={setSpeed}
+            />
+          )}
           <Text variant="muted">Real movie clips always play at their natural speed.</Text>
         </Card>
       </Appear>

@@ -32,7 +32,8 @@ export async function createJob(input: {
   recaps: number;
   minutes: number;
   voice: Voice;
-  speed: number;
+  /** null lets each voice use its own starting speed. */
+  speed: number | null;
   year?: number;
 }): Promise<string> {
   const values = await loadValues();
