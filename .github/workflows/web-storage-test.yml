@@ -23,7 +23,7 @@ jobs:
           import { AwsClient } from 'aws4fetch';
           (async () => {
             for (const region of ['eu-central-003', 'us-west-004']) {
-              const c = new AwsClient({ accessKeyId: process.env.B2_KEY_ID!, secretAccessKey: process.env.B2_APP_KEY!, service: 's3', region });
+              const c = new AwsClient({ accessKeyId: process.env.B2_KEY_ID!.trim(), secretAccessKey: process.env.B2_APP_KEY!.trim(), service: 's3', region });
               const base = `https://s3.${region}.backblazeb2.com/${process.env.B2_BUCKET_NAME}`;
               for (const [m, u] of [['HEAD', base], ['GET', `${base}?list-type=2&max-keys=1`], ['GET', `${base}/nothing-here.json`]]) {
                 const r = await c.fetch(u, { method: m });
@@ -31,7 +31,7 @@ jobs:
                 console.log(`PASS? ${region} ${m} ${u.includes('list') ? 'list' : u.endsWith('.json') ? 'object' : 'bucket'} ${r.status} ${t}`);
               }
             }
-            const s = await signIn({ keyId: process.env.B2_KEY_ID!, appKey: process.env.B2_APP_KEY!, bucket: process.env.B2_BUCKET_NAME! });
+            const s = await signIn({ keyId: process.env.B2_KEY_ID!.trim(), appKey: process.env.B2_APP_KEY!.trim(), bucket: process.env.B2_BUCKET_NAME!.trim() });
             ok('sign in', true);
             const code = 'T'.repeat(32);
             await writeJson(s, `share/${code}/a.json`, { hello: 1 });
