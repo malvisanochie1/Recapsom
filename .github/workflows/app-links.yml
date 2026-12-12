@@ -20,8 +20,8 @@ jobs:
           URL=$(node -p "require('./builds.json')[0].artifacts.buildUrl")
           curl -sSfL "$URL" -o app.apk
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          FINGERPRINT=$("$APKSIGNER" verify --print-certs app.apk | awk -F': ' '/certificate SHA-256 digest/ {print toupper($2); exit}' | sed 's/../&:/g; s/:$//')
-          [ -n "$FINGERPRINT" ] || { echo "No fingerprint found"; exit 1; }
+          FINGERPRINT=$("$APKSIGNER" verify --print-certs app.apk | grep -i 'SHA-256' | grep -oiE '[0-9a-f]{64}' | head -1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
+          echo "$FINGERPRINT" | grep -qE '^([0-9A-F]{2}:){31}[0-9A-F]{2}$' || { echo "No fingerprint found"; exit 1; }
           PACKAGE=$(node -p "require('./app.json').expo.android.package")
           mkdir -p public/.well-known
           node -e "
