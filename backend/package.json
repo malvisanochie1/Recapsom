@@ -10,7 +10,8 @@
     "service-check": "tsx src/service-check/index.ts",
     "typecheck": "tsc --noEmit",
     "recap": "tsx src/recap/index.ts",
-    "voice-samples": "tsx src/voice-samples/index.ts"
+    "voice-samples": "tsx src/voice-samples/index.ts",
+    "web-storage": "tsx src/web-storage/index.ts"
   },
   "dependencies": {
     "msedge-tts": "^2.1.1"

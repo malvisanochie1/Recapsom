@@ -1,0 +1,31 @@
+name: Open storage to the website
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: Website address
+        default: https://recapsom.expo.app
+permissions:
+  contents: read
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --silent
+      - name: Allow the website
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          ORIGIN: ${{ inputs.origin }}
+        run: npm run --silent web-storage -- "$ORIGIN"
