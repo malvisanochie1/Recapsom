@@ -98,3 +98,9 @@ export async function signedFolder(session: B2Session, prefix: string, seconds =
   });
   return reply.authorizationToken;
 }
+
+/** Links that open each private file for an hour, for showing stills in the app. */
+export async function signedFileUrls(session: B2Session, prefix: string, names: string[]): Promise<string[]> {
+  const key = await signedFolder(session, prefix);
+  return names.map((name) => `${fileUrl(session, name)}?Authorization=${encodeURIComponent(key)}`);
+}

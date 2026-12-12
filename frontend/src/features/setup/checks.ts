@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 import {
   checkRepoAccess,
   getLogin,
@@ -50,9 +52,10 @@ export async function verifyStep(step: Step, values: Values): Promise<string> {
     }
     case 'gemini': {
       const key = need(values, 'geminiKey', 'key');
-      await requestJson('Gemini', 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
-        headers: { 'x-goog-api-key': key },
-      });
+      const models = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
+      // Browsers can't send Google's key header across origins, so the web app passes it in the address.
+      if (Platform.OS === 'web') await requestJson('Gemini', `${models}&key=${encodeURIComponent(key)}`);
+      else await requestJson('Gemini', models, { headers: { 'x-goog-api-key': key } });
       return 'Gemini accepted the key.';
     }
     case 'backblaze': {

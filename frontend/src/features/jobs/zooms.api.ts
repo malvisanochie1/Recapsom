@@ -1,7 +1,7 @@
 import { startRerender } from '@/features/github/github.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
-import { fileUrl, readJson, signedFolder, writeJson } from '@/features/storage/b2.api';
+import { readJson, signedFileUrls, writeJson } from '@/features/storage/b2.api';
 
 import { storage } from './jobs.api';
 
@@ -38,18 +38,19 @@ export async function loadCuts(jobId: string, recap: number): Promise<Cut[]> {
   const base = folder(jobId, recap);
   const project = await readJson<{ main: ProjectBeat[] }>(session, `${base}/project.json`);
   if (!project) throw new Error('This recap has no saved project yet.');
-  const key = await signedFolder(session, `${base}/thumbs/`);
+  const count = project.main.reduce((total, item) => total + item.segments.length, 0);
+  const names = Array.from({ length: count }, (_, i) => `${base}/thumbs/${String(i).padStart(4, '0')}.jpg`);
+  const thumbnails = await signedFileUrls(session, `${base}/thumbs/`, names);
   const cuts: Cut[] = [];
   let position = 0;
   for (const item of project.main) {
     for (const segment of item.segments) {
-      const name = `${base}/thumbs/${String(position).padStart(4, '0')}.jpg`;
       cuts.push({
         position,
         isClip: segment.keep_audio,
         focus: segment.focus,
         zoomIn: segment.zoom_in,
-        thumbnail: `${fileUrl(session, name)}?Authorization=${encodeURIComponent(key)}`,
+        thumbnail: thumbnails[position],
         narration: item.beat.text,
       });
       position += 1;
