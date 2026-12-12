@@ -41,7 +41,7 @@ const FIELD_KEYS = STEPS.flatMap((step) => step.fields.map((field) => field.key)
 
 export async function loadValues(): Promise<Record<string, string>> {
   const entries = await Promise.all(
-    FIELD_KEYS.map(async (key) => [key, (await readSecret(SECRET_PREFIX + key)) ?? '']),
+    FIELD_KEYS.map(async (key) => [key, ((await readSecret(SECRET_PREFIX + key)) ?? '').trim()]),
   );
   return Object.fromEntries(entries);
 }
