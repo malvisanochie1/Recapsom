@@ -16,6 +16,7 @@ import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
 import { createJob, newUploadName, storage, type MovieSource } from '@/features/jobs/jobs.api';
+import { VoicePreview } from '@/features/jobs/components/VoicePreview';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import {
   DEFAULT_MINUTES,
@@ -228,7 +229,9 @@ export default function NewRecap() {
             <Text variant="muted">Each recap in this job gets a different voice.</Text>
           ) : null}
           {speed === null ? (
-            <Text variant="muted">Each voice speaks at its own starting speed.</Text>
+            <Text variant="muted">
+              Each voice speaks at its own starting speed. Pick a single voice to hear it first.
+            </Text>
           ) : (
             <Stepper
               label="Narration speed"
@@ -241,6 +244,7 @@ export default function NewRecap() {
               onChange={setSpeed}
             />
           )}
+          {voice !== 'mix' && speed !== null ? <VoicePreview voice={voice} speed={speed} /> : null}
           <Text variant="muted">Real movie clips always play at their natural speed.</Text>
         </Card>
       </Appear>

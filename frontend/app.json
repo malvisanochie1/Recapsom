@@ -8,7 +8,9 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B0B0D",
-    "runtimeVersion": { "policy": "appVersion" },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.recapsom.app"
@@ -36,13 +38,22 @@
       "expo-sharing",
       [
         "expo-splash-screen",
-        { "image": "./assets/splash-icon.png", "imageWidth": 160, "backgroundColor": "#0B0B0D" }
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#0B0B0D"
+        }
       ],
       [
         "expo-local-authentication",
-        { "faceIDPermission": "Recapsom uses Face ID to unlock your studio." }
-      ]
+        {
+          "faceIDPermission": "Recapsom uses Face ID to unlock your studio."
+        }
+      ],
+      "expo-audio"
     ],
-    "experiments": { "typedRoutes": true }
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

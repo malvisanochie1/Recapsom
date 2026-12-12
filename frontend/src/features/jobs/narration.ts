@@ -1,14 +1,16 @@
 /** Narration choices; the names match the studio engine's. */
-/** Each voice has its own starting speed (slower voices get more lift); the user can still change it. */
+/**
+ * Each voice's starting speed, measured so all of them match Andrew at 1.4x. The user can still change it.
+ */
 export const VOICES = [
   { value: 'andrew', label: 'Andrew', speed: 1.4 },
   { value: 'brian', label: 'Brian', speed: 1.3 },
-  { value: 'christopher', label: 'Christopher', speed: 1.3 },
-  { value: 'guy', label: 'Guy', speed: 1.2 },
-  { value: 'steffan', label: 'Steffan', speed: 1.3 },
-  { value: 'ryan', label: 'Ryan (UK)', speed: 1.2 },
-  { value: 'ava', label: 'Ava', speed: 1.2 },
-  { value: 'emma', label: 'Emma', speed: 1.2 },
+  { value: 'christopher', label: 'Christopher', speed: 1.5 },
+  { value: 'guy', label: 'Guy', speed: 1.4 },
+  { value: 'steffan', label: 'Steffan', speed: 1.5 },
+  { value: 'ryan', label: 'Ryan (UK)', speed: 1.5 },
+  { value: 'ava', label: 'Ava', speed: 1.5 },
+  { value: 'emma', label: 'Emma', speed: 1.3 },
   { value: 'mix', label: 'Mix', speed: null },
 ] as const;
 
