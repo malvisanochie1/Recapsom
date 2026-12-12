@@ -14,6 +14,8 @@ function errorStatus(body: unknown): string {
   if (!body || typeof body !== "object") return "";
   const record = body as Record<string, unknown>;
   if (typeof record.code === "string") return record.code;
+  const missing = (record.error as { missing_permissions?: unknown } | undefined)?.missing_permissions;
+  if (Array.isArray(missing)) return `missing permission ${missing.join(", ")}`;
   const detail = record.error;
   if (detail && typeof detail === "object") {
     const inner = detail as Record<string, unknown>;

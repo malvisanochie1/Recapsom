@@ -30,6 +30,3 @@ export function updateAuthConfig(settings: Record<string, unknown>): Promise<unk
   });
 }
 
-export function readAuthConfig(): Promise<Record<string, unknown>> {
-  return requestJson(`https://api.supabase.com/v1/projects/${projectRef()}/config/auth`, { headers: headers() });
-}
