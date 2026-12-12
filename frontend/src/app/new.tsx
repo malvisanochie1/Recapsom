@@ -10,16 +10,36 @@ import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Choice } from '@/components/ui/Choice';
+import { Stepper } from '@/components/ui/Stepper';
 import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
 import { createJob, newUploadName, storage, type MovieSource } from '@/features/jobs/jobs.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
+import {
+  DEFAULT_MINUTES,
+  DEFAULT_SPEED,
+  DEFAULT_VOICE,
+  MAX_MINUTES,
+  MIN_MINUTES,
+  MAX_SPEED,
+  MIN_SPEED,
+  SPEED_STEP,
+  VOICES,
+  type Voice,
+} from '@/features/jobs/narration';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
 import { errorMessage } from '@/lib/http';
 
 type SourceKind = 'file' | 'link';
+
+function lengthHint(minutes: number, factor: number): string {
+  const story = Math.round(minutes * factor * 10) / 10;
+  const note = factor === 1 ? '' : ` That's about ${story} minutes of story, told at ${factor.toFixed(1)}x.`;
+  const ads = minutes < 8 ? ' Under 8 minutes, YouTube shows no mid-roll ads.' : '';
+  return `The finished video runs ${minutes} minutes.${note}${ads}`;
+}
 const canUploadFiles = Platform.OS !== 'web';
 
 interface PickedFile {
@@ -35,7 +55,9 @@ export default function NewRecap() {
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
   const [recaps, setRecaps] = useState(3);
-  const [minutes, setMinutes] = useState(12);
+  const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
+  const [voice, setVoice] = useState<Voice>(DEFAULT_VOICE);
+  const [speed, setSpeed] = useState(DEFAULT_SPEED);
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +102,7 @@ export default function NewRecap() {
         if (!/^https:\/\/\S+$/.test(url)) throw new Error('Paste a direct https link to the movie file.');
         source = { type: 'url', url };
       }
-      const id = await createJob({ title: name.slice(0, 120), source, recaps, minutes });
+      const id = await createJob({ title: name.slice(0, 120), source, recaps, minutes, voice, speed });
       addJob({ id, title: name.slice(0, 120), createdAt: Date.now(), recaps });
       router.replace({ pathname: '/job/[id]', params: { id } });
     } catch (caught) {
@@ -173,13 +195,40 @@ export default function NewRecap() {
             value={recaps}
             onChange={setRecaps}
           />
-          <Choice
-            label="Length of each full recap (10 minutes minimum)"
-            options={[10, 12, 15].map((n) => ({ value: n, label: `${n} min` }))}
+          <Stepper
+            label="Length of each full recap"
             value={minutes}
+            min={MIN_MINUTES}
+            max={MAX_MINUTES}
+            unit="min"
+            hint={lengthHint(minutes, speed)}
             onChange={setMinutes}
           />
           <Text variant="muted">Each one also gets a vertical teaser of about 90 seconds.</Text>
+        </Card>
+      </Appear>
+      <Appear step={3}>
+        <Card className="gap-5">
+          <Choice<Voice>
+            label="Narrator voice"
+            options={VOICES.map((v) => ({ value: v.value, label: v.label }))}
+            value={voice}
+            onChange={setVoice}
+          />
+          {voice === 'mix' ? (
+            <Text variant="muted">Each recap in this job gets a different voice.</Text>
+          ) : null}
+          <Stepper
+            label="Narration speed"
+            value={speed}
+            min={MIN_SPEED}
+            max={MAX_SPEED}
+            step={SPEED_STEP}
+            decimals={1}
+            unit="x"
+            onChange={setSpeed}
+          />
+          <Text variant="muted">Real movie clips always play at their natural speed.</Text>
         </Card>
       </Appear>
     </Screen>

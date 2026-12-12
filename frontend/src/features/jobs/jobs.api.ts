@@ -5,6 +5,7 @@ import { readJson, signIn, writeJson, type B2Session } from '@/features/storage/
 import { randomId } from '@/lib/random';
 
 import type { JobStatus } from './jobs.types';
+import type { Voice } from './narration';
 
 export type MovieSource = { type: 'b2'; name: string } | { type: 'url'; url: string };
 
@@ -30,6 +31,8 @@ export async function createJob(input: {
   source: MovieSource;
   recaps: number;
   minutes: number;
+  voice: Voice;
+  speed: number;
   year?: number;
 }): Promise<string> {
   const values = await loadValues();

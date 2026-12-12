@@ -17,7 +17,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
   return (
     <View className="gap-2">
       <Text className="font-body-medium text-sm text-muted">{label}</Text>
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         {options.map((option) => {
           const isActive = option.value === value;
           return (

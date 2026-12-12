@@ -1,6 +1,6 @@
 /**
  * Runs one recap job with the engine and makes sure the owner always hears the outcome.
- * Usage: npm run recap -- --job <id> [--recaps 3] [--minutes 11]
+ * Usage: npm run recap -- --job <id> [--recaps 3] [--minutes 10] [--voice andrew|…|mix] [--speed 1.0-2.0]
  *        npm run recap -- --job <id> --rerender <recap number>
  */
 import { spawn } from "node:child_process";
@@ -10,6 +10,7 @@ import { sendMessage } from "../lib/telegram.js";
 
 const JOB_PATTERN = /^(archive:[A-Za-z0-9._-]{1,100}|[A-Za-z0-9_-]{6,64})$/;
 const ENGINE_REPORTED = 2;
+const VOICES = new Set(["andrew", "brian", "christopher", "guy", "steffan", "ryan", "ava", "emma", "mix"]);
 
 function readOptions(): string[] {
   const { values } = parseArgs({
@@ -17,6 +18,8 @@ function readOptions(): string[] {
       job: { type: "string" },
       recaps: { type: "string" },
       minutes: { type: "string" },
+      voice: { type: "string" },
+      speed: { type: "string" },
       rerender: { type: "string" },
     },
   });
@@ -32,7 +35,10 @@ function readOptions(): string[] {
   const recaps = Number(values.recaps);
   if (Number.isInteger(recaps) && recaps >= 1 && recaps <= 5) args.push("--recaps", String(recaps));
   const minutes = Number(values.minutes);
-  if (Number.isFinite(minutes) && minutes >= 10 && minutes <= 30) args.push("--minutes", String(minutes));
+  if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30) args.push("--minutes", String(minutes));
+  if (values.voice && VOICES.has(values.voice)) args.push("--voice", values.voice);
+  const speed = Number(values.speed?.replace(/x$/, ""));
+  if (values.speed && Number.isFinite(speed) && speed >= 1 && speed <= 2) args.push("--speed", speed.toFixed(1));
   return args;
 }
 

@@ -13,9 +13,19 @@ on:
         default: "3"
         type: string
       minutes:
-        description: Length of each full recap in minutes
+        description: Length of each full recap in minutes (blank keeps the job's choice, default 10)
         required: false
-        default: "12"
+        default: ""
+        type: string
+      voice:
+        description: Voice (andrew, brian, christopher, guy, steffan, ryan, ava, emma or mix); blank keeps the job's choice
+        required: false
+        default: ""
+        type: string
+      speed:
+        description: Narration speed from 1.0 to 2.0 (default 1.5); blank keeps the job's choice
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -72,4 +82,6 @@ jobs:
           JOB: ${{ inputs.job }}
           RECAPS: ${{ inputs.recaps }}
           MINUTES: ${{ inputs.minutes }}
-        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES"
+          VOICE: ${{ inputs.voice }}
+          SPEED: ${{ inputs.speed }}
+        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" --voice "$VOICE" --speed "$SPEED"
