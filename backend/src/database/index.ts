@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { CheckError } from "../lib/errors.js";
-import { readAuthConfig, runSql, updateAuthConfig } from "../lib/supabase-admin.js";
+import { projectRef, readAuthConfig, runSql, updateAuthConfig } from "../lib/supabase-admin.js";
 
 const SITE = "https://recapsom.expo.app";
 
@@ -37,9 +37,15 @@ async function main(): Promise<void> {
   await readAuthConfig().catch((error: unknown) => {
     throw new CheckError(`reading login settings: ${error instanceof CheckError ? error.message : "unexpected"}`);
   });
-  await updateAuthConfig({ site_url: SITE }).catch((error: unknown) => {
-    throw new CheckError(`changing the site address: ${error instanceof CheckError ? error.message : "unexpected"}`);
+  const probe = await fetch(`https://api.supabase.com/v1/projects/${projectRef()}/config/auth`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN?.trim()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ site_url: SITE }),
   });
+  if (!probe.ok) {
+    const reply = (await probe.text()).replace(/[A-Za-z0-9_-]{30,}/g, "…").slice(0, 300);
+    throw new CheckError(`changing the site address: HTTP ${probe.status} ${reply}`);
+  }
   const email = emailSettings();
   const template = (name: string) => readFile(new URL(`../../database/emails/${name}.html`, import.meta.url), "utf8");
   await updateAuthConfig({
