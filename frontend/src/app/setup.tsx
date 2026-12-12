@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ShieldCheck } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -8,8 +8,11 @@ import { Screen } from '@/components/layout/Screen';
 import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
+import { syncKeys } from '@/features/account/account.api';
+import { ImportCard } from '@/features/account/components/ImportCard';
+import { hasAccounts } from '@/features/account/config';
 import { saveSecrets } from '@/features/github/github.api';
-import { parseRepo } from '@/features/setup/checks';
+import { parseRepo, verifyStep } from '@/features/setup/checks';
 import { StepCard } from '@/features/setup/components/StepCard';
 import { loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
 import { STEPS } from '@/features/setup/steps';
@@ -25,12 +28,31 @@ export default function Setup() {
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    void loadValues().then((loaded) => {
+  const reload = useCallback(
+    async (checkFilled: boolean) => {
+      const loaded = await loadValues();
       setValues(loaded);
+      if (checkFilled) {
+        // Keys that arrived from GitHub are checked straight away, so only what is missing stays open.
+        for (const step of STEPS) {
+          if (!step.fields.every((field) => (loaded[field.key] ?? '').trim())) continue;
+          const isVerified = await verifyStep(step, loaded).then(
+            () => true,
+            () => false,
+          );
+          markVerified(step.id, isVerified);
+        }
+      }
       setOpenStep(STEPS.find((step) => !useSetupStore.getState().verified[step.id])?.id ?? null);
-    });
-  }, []);
+    },
+    [markVerified],
+  );
+
+  useEffect(() => {
+    void reload(false);
+  }, [reload]);
+
+  const onImported = useCallback(() => void reload(true), [reload]);
 
   const change = (key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -52,6 +74,7 @@ export default function Setup() {
       );
       await saveSecrets(values.githubToken ?? '', repo, secrets);
       markSaved(true);
+      await syncKeys();
       router.replace('/(tabs)');
     } catch (caught) {
       setError(errorMessage(caught));
@@ -64,10 +87,16 @@ export default function Setup() {
     <Screen header={<Header title="Set up your studio" canGoBack={router.canGoBack()} />}>
       <Appear>
         <Text className="text-muted">
-          Five keys, each checked live. They stay locked on this phone, and are saved encrypted to your own
-          GitHub so the studio can work while your phone is off.
+          {hasAccounts
+            ? 'Five keys, each checked live, set up once for your account. They are locked with your password, and saved encrypted to your own GitHub so the studio works while your phone is off.'
+            : 'Five keys, each checked live. They stay locked on this phone, and are saved encrypted to your own GitHub so the studio can work while your phone is off.'}
         </Text>
       </Appear>
+      {hasAccounts && !allChecked ? (
+        <Appear step={1}>
+          <ImportCard onImported={onImported} />
+        </Appear>
+      ) : null}
       {STEPS.map((step, index) => (
         <Appear key={step.id} step={index + 1}>
           <StepCard

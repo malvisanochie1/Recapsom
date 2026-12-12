@@ -44,4 +44,6 @@ jobs:
       - if: steps.linked.outputs.ok == 'true'
         run: eas update --channel preview --message "$MESSAGE" --non-interactive
         env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}

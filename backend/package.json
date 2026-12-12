@@ -11,10 +11,15 @@
     "typecheck": "tsc --noEmit",
     "recap": "tsx src/recap/index.ts",
     "voice-samples": "tsx src/voice-samples/index.ts",
-    "web-storage": "tsx src/web-storage/index.ts"
+    "web-storage": "tsx src/web-storage/index.ts",
+    "database": "tsx src/database/index.ts",
+    "import-keys": "tsx src/import-keys/index.ts",
+    "keep-awake": "tsx src/keep-awake/index.ts"
   },
   "dependencies": {
-    "msedge-tts": "^2.1.1"
+    "blakejs": "^1.2.1",
+    "msedge-tts": "^2.1.1",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

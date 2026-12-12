@@ -25,6 +25,15 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
       - run: npm ci
       - run: npx tsc --noEmit
+      - name: Account service settings for the build
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ]; then
+            eas env:create --name EXPO_PUBLIC_SUPABASE_URL --value "$SUPABASE_URL" --environment preview --visibility plaintext --force --non-interactive > /dev/null
+            eas env:create --name EXPO_PUBLIC_SUPABASE_KEY --value "$SUPABASE_KEY" --environment preview --visibility plaintext --force --non-interactive > /dev/null
+          fi
       - name: Build APK
         run: eas build --platform android --profile preview --non-interactive --wait --json > build.json
       - name: Publish download link

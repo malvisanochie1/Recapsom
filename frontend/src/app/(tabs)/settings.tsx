@@ -1,7 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
 import { Fingerprint, KeyRound, LogOut } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Switch, View } from 'react-native';
 
 import { Screen } from '@/components/layout/Screen';
@@ -9,18 +9,21 @@ import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
-import { useJobsStore } from '@/features/jobs/jobs.store';
+import { currentEmail, logOut } from '@/features/account/account.api';
+import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
-import { clearValues, useSetupStore } from '@/features/setup/keys.store';
 import { palette } from '@/theme';
 
 export default function Settings() {
   const isFingerprintOn = useLockStore((s) => s.isFingerprintOn);
   const setFingerprint = useLockStore((s) => s.setFingerprint);
-  const resetSetup = useSetupStore((s) => s.reset);
-  const clearJobs = useJobsStore((s) => s.clear);
+  const [email, setEmail] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isConfirmingSignOut, setConfirmingSignOut] = useState(false);
+
+  useEffect(() => {
+    void currentEmail().then(setEmail);
+  }, []);
 
   const toggleFingerprint = async (isOn: boolean) => {
     setMessage(null);
@@ -39,11 +42,9 @@ export default function Settings() {
   };
 
   const signOut = async () => {
-    await clearValues();
-    resetSetup();
-    clearJobs();
+    await logOut();
     setFingerprint(false);
-    router.replace('/setup');
+    router.replace(hasAccounts ? '/account' : '/setup');
   };
 
   return (
@@ -93,7 +94,9 @@ export default function Settings() {
             <Text variant="title">Sign out</Text>
           </View>
           <Text variant="muted">
-            Removes every key and your recent list from this device. Your videos stay in storage.
+            {hasAccounts
+              ? `Signed in as ${email ?? 'your account'}. Signing out clears this device; your keys and recaps stay in your account.`
+              : 'Removes every key and your recent list from this device. Your videos stay in storage.'}
           </Text>
           {isConfirmingSignOut ? (
             <View className="flex-row gap-3">

@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
+import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
 import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
@@ -39,7 +40,7 @@ export default function Welcome() {
   const next = () => {
     if (isLast) {
       markSeen();
-      router.replace('/setup');
+      router.replace(hasAccounts ? '/account' : '/setup');
       return;
     }
     scroller.current?.scrollTo({ x: (page + 1) * width, animated: true });

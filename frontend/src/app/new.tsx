@@ -17,6 +17,7 @@ import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
 import { createJob, newUploadName, storage, type MovieSource } from '@/features/jobs/jobs.api';
 import { VoicePreview } from '@/features/jobs/components/VoicePreview';
+import { saveJob } from '@/features/account/account.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import {
   DEFAULT_MINUTES,
@@ -110,7 +111,9 @@ export default function NewRecap() {
         source = { type: 'url', url };
       }
       const id = await createJob({ title: name.slice(0, 120), source, recaps, minutes, voice, speed });
-      addJob({ id, title: name.slice(0, 120), createdAt: Date.now(), recaps });
+      const entry = { id, title: name.slice(0, 120), createdAt: Date.now(), recaps };
+      addJob(entry);
+      void saveJob(entry).catch(() => undefined);
       router.replace({ pathname: '/job/[id]', params: { id } });
     } catch (caught) {
       setError(errorMessage(caught));

@@ -1,0 +1,300 @@
+import { blake2b } from 'blakejs';
+import * as Crypto from 'expo-crypto';
+import nacl from 'tweetnacl';
+
+import { base64ToBytes, bytesToBase64 } from '@/features/github/sealed-box';
+import { type JobEntry, useJobsStore } from '@/features/jobs/jobs.store';
+import {
+  clearValues,
+  isSetupComplete,
+  loadValues,
+  saveValue,
+  useSetupStore,
+} from '@/features/setup/keys.store';
+import { STEPS } from '@/features/setup/steps';
+import { deleteSecret, readSecret, writeSecret } from '@/lib/secure-store';
+
+import { hasAccounts, MIN_PASSWORD_LENGTH, WEB_ORIGIN } from './config';
+import { supabase } from './supabase';
+import {
+  newStudioKey,
+  openValues,
+  sealValues,
+  unwrapStudioKey,
+  WrongPassword,
+  wrapStudioKey,
+  type Sealed,
+  type WrappedKey,
+} from './vault';
+
+const STUDIO_KEY = 'recapsom.account.studio';
+const IMPORT_KEY = 'recapsom.account.import';
+const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+
+interface StudioRow {
+  user_id: string;
+  wrapped_key: WrappedKey;
+  vault: Sealed | null;
+  import_box: string | null;
+}
+
+export class AccountError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AccountError';
+  }
+}
+
+/** Plain words for the account service's error codes; never its raw text. */
+function explain(error: { code?: string; status?: number; message?: string } | null): AccountError {
+  const code = error?.code ?? '';
+  if (code === 'invalid_credentials') return new AccountError('That email and password do not match.');
+  if (code === 'user_already_exists' || code === 'email_exists')
+    return new AccountError('That email already has an account. Log in instead.');
+  if (code === 'email_not_confirmed') return new AccountError('Confirm your email first, then log in.');
+  if (code === 'weak_password') return new AccountError('Choose a longer, less common password.');
+  if (code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit' || error?.status === 429)
+    return new AccountError('Too many tries. Wait a few minutes, then try again.');
+  if (error?.status === 0 || /fetch|network/i.test(error?.message ?? ''))
+    return new AccountError("Couldn't reach your account. Check your connection and try again.");
+  return new AccountError('Your account could not be reached right now. Try again shortly.');
+}
+
+export function checkEmail(email: string): string | null {
+  return EMAIL_PATTERN.test(email.trim()) ? null : 'Enter a valid email address.';
+}
+
+export function checkPassword(password: string): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  if (password.length > 128) return 'That password is too long.';
+  return null;
+}
+
+async function readStudioKey(): Promise<Uint8Array | null> {
+  const stored = await readSecret(STUDIO_KEY);
+  return stored ? base64ToBytes(stored) : null;
+}
+
+/** True when this device is signed in and holds the studio key. */
+export async function isSignedIn(): Promise<boolean> {
+  if (!hasAccounts) return false;
+  const { data } = await supabase().auth.getSession();
+  return Boolean(data.session) && Boolean(await readStudioKey());
+}
+
+export async function currentEmail(): Promise<string | null> {
+  if (!hasAccounts) return null;
+  const { data } = await supabase().auth.getSession();
+  return data.session?.user.email ?? null;
+}
+
+async function userId(): Promise<string> {
+  const { data } = await supabase().auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) throw new AccountError('Log in again to continue.');
+  return id;
+}
+
+async function readStudio(id: string): Promise<StudioRow | null> {
+  const { data, error } = await supabase()
+    .from('studios')
+    .select('user_id, wrapped_key, vault, import_box')
+    .eq('user_id', id)
+    .maybeSingle();
+  if (error) throw explain(error);
+  return data as StudioRow | null;
+}
+
+async function applyValues(values: Record<string, string>): Promise<void> {
+  await Promise.all(Object.entries(values).map(([key, value]) => saveValue(key, value)));
+  const isComplete = STEPS.every((step) => step.fields.every((field) => (values[field.key] ?? '').trim()));
+  const store = useSetupStore.getState();
+  for (const step of STEPS) store.markVerified(step.id, isComplete);
+  store.markSaved(isComplete);
+}
+
+/**
+ * After the password is accepted: opens (or, the first time, creates) this account's studio,
+ * brings its keys onto this device, and pulls the job list. Keys already on this device go up
+ * into a new account, so an owner who set up before accounts existed never re-enters them.
+ */
+async function enterStudio(password: string): Promise<void> {
+  const id = await userId();
+  const row = await readStudio(id);
+  const local = await loadValues();
+  const isLocalComplete = isSetupComplete(useSetupStore.getState());
+
+  let studioKey: Uint8Array | null = null;
+  if (row) {
+    try {
+      studioKey = unwrapStudioKey(row.wrapped_key, password);
+    } catch (error) {
+      if (!(error instanceof WrongPassword)) throw error;
+      // The password was reset, so the old studio key is gone. Start a new one; keys on this device carry over.
+    }
+  }
+
+  if (row && studioKey) {
+    if (row.vault) await applyValues(openValues(row.vault, studioKey));
+    else if (isLocalComplete) await saveVault(id, studioKey, local);
+  } else {
+    studioKey = newStudioKey();
+    const vault = isLocalComplete ? sealValues(local, studioKey) : null;
+    const { error } = await supabase()
+      .from('studios')
+      .upsert({
+        user_id: id,
+        wrapped_key: wrapStudioKey(studioKey, password),
+        vault,
+        import_box: null,
+        import_key: null,
+      });
+    if (error) throw explain(error);
+  }
+
+  await writeSecret(STUDIO_KEY, bytesToBase64(studioKey));
+  await pullJobs();
+}
+
+async function saveVault(id: string, studioKey: Uint8Array, values: Record<string, string>): Promise<void> {
+  const { error } = await supabase()
+    .from('studios')
+    .update({ vault: sealValues(values, studioKey), updated_at: new Date().toISOString() })
+    .eq('user_id', id);
+  if (error) throw explain(error);
+}
+
+export async function logIn(email: string, password: string): Promise<void> {
+  const { error } = await supabase().auth.signInWithPassword({ email: email.trim(), password });
+  if (error) throw explain(error);
+  await enterStudio(password);
+}
+
+/** Returns true when the account is ready now, false when the email must be confirmed first. */
+export async function createAccount(email: string, password: string): Promise<boolean> {
+  const { data, error } = await supabase().auth.signUp({
+    email: email.trim(),
+    password,
+    options: { emailRedirectTo: WEB_ORIGIN },
+  });
+  if (error) throw explain(error);
+  if (!data.session) return false;
+  await enterStudio(password);
+  return true;
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: `${WEB_ORIGIN}/reset`,
+  });
+  if (error) throw explain(error);
+}
+
+export async function setNewPassword(password: string): Promise<void> {
+  const { error } = await supabase().auth.updateUser({ password });
+  if (error) throw explain(error);
+  await supabase().auth.signOut();
+}
+
+/** Saves this device's keys into the account, locked. Called whenever the keys change. */
+export async function syncKeys(): Promise<void> {
+  if (!hasAccounts) return;
+  const studioKey = await readStudioKey();
+  if (!studioKey) return;
+  await saveVault(await userId(), studioKey, await loadValues());
+}
+
+export async function logOut(): Promise<void> {
+  if (hasAccounts)
+    await supabase()
+      .auth.signOut()
+      .catch(() => undefined);
+  await Promise.all([clearValues(), deleteSecret(STUDIO_KEY), deleteSecret(IMPORT_KEY)]);
+  useSetupStore.getState().reset();
+  useJobsStore.getState().clear();
+}
+
+export async function saveJob(job: JobEntry): Promise<void> {
+  if (!hasAccounts || !(await readStudioKey())) return;
+  const { error } = await supabase()
+    .from('jobs')
+    .upsert({
+      id: job.id,
+      title: job.title.slice(0, 200),
+      recaps: job.recaps,
+      created_at: new Date(job.createdAt).toISOString(),
+    });
+  if (error) throw explain(error);
+}
+
+export async function pullJobs(): Promise<void> {
+  const { data, error } = await supabase()
+    .from('jobs')
+    .select('id, title, recaps, created_at')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throw explain(error);
+  const store = useJobsStore.getState();
+  for (const row of [...(data ?? [])].reverse()) {
+    store.add({ id: row.id, title: row.title, recaps: row.recaps, createdAt: Date.parse(row.created_at) });
+  }
+}
+
+/**
+ * Step one of bringing keys from GitHub: a one-time key pair. Only its public half goes to the
+ * account; GitHub locks the keys to it, and only this device can open the result.
+ */
+export async function requestKeysFromGitHub(): Promise<void> {
+  const pair = nacl.box.keyPair.fromSecretKey(Crypto.getRandomBytes(nacl.box.secretKeyLength));
+  await writeSecret(IMPORT_KEY, bytesToBase64(pair.secretKey));
+  const { error } = await supabase()
+    .from('studios')
+    .update({
+      import_key: bytesToBase64(pair.publicKey),
+      import_box: null,
+      import_requested_at: new Date().toISOString(),
+    })
+    .eq('user_id', await userId());
+  if (error) throw explain(error);
+}
+
+function openSealedBox(sealed: Uint8Array, secretKey: Uint8Array): Uint8Array | null {
+  const publicKey = nacl.box.keyPair.fromSecretKey(secretKey).publicKey;
+  const ephemeral = sealed.slice(0, nacl.box.publicKeyLength);
+  const nonceInput = new Uint8Array(ephemeral.length + publicKey.length);
+  nonceInput.set(ephemeral);
+  nonceInput.set(publicKey, ephemeral.length);
+  const nonce = blake2b(nonceInput, undefined, nacl.box.nonceLength);
+  return nacl.box.open(sealed.slice(nacl.box.publicKeyLength), nonce, ephemeral, secretKey);
+}
+
+/** Step two: if GitHub has answered, opens the keys, keeps them on this device and in the account. */
+export async function collectKeysFromGitHub(): Promise<boolean> {
+  const secret = await readSecret(IMPORT_KEY);
+  if (!secret) return false;
+  const row = await readStudio(await userId());
+  if (!row?.import_box) return false;
+  const opened = openSealedBox(base64ToBytes(row.import_box), base64ToBytes(secret));
+  if (!opened) throw new AccountError('The keys from GitHub could not be opened. Try again.');
+  const parsed = JSON.parse(new TextDecoder().decode(opened)) as Record<string, unknown>;
+  const allowed = new Set(STEPS.flatMap((step) => step.fields.map((field) => field.key)));
+  const current = await loadValues();
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(parsed)) {
+    if (allowed.has(key) && typeof value === 'string' && value.trim() && !current[key])
+      merged[key] = value.trim();
+  }
+  await Promise.all(Object.entries(merged).map(([key, value]) => saveValue(key, value)));
+  await deleteSecret(IMPORT_KEY);
+  const { error } = await supabase()
+    .from('studios')
+    .update({ import_key: null, import_box: null, import_requested_at: null })
+    .eq('user_id', row.user_id);
+  if (error) throw explain(error);
+  await syncKeys();
+  return true;
+}
+
+export async function hasImportPending(): Promise<boolean> {
+  return Boolean(await readSecret(IMPORT_KEY));
+}
