@@ -1,0 +1,12 @@
+name: Web access check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in https://api.backblazeb2.com/b2api/v3/b2_authorize_account https://api005.backblazeb2.com/b2api/v3/b2_list_file_names https://api.github.com/user; do
+            echo "== $u"
+            curl -s -i -X OPTIONS "$u" -H "Origin: https://recapsom.expo.app" -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: authorization,content-type" | grep -iE "^HTTP|access-control" || true
+          done
+          curl -s -o /dev/null -w "site %{http_code}\n" https://recapsom.expo.app
