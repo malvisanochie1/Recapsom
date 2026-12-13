@@ -102,7 +102,7 @@ function ResultCard({
       </View>
       <View className="flex-row flex-wrap gap-2">
         <StatusPill label={`Full ${result.fullLength}`} />
-        <StatusPill label={`Teaser ${result.shortLength}`} />
+        {result.shortLength ? <StatusPill label={`Short ${result.shortLength}`} /> : null}
         <StatusPill
           label={`${result.riskLevel} risk`}
           tone={result.riskLevel === 'Low' ? 'success' : result.riskLevel === 'High' ? 'danger' : 'progress'}

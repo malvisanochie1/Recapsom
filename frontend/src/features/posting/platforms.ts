@@ -1,22 +1,22 @@
 export interface Platform {
   id: 'youtube' | 'facebook' | 'tiktok' | 'instagram' | 'x';
   name: string;
-  cut: 'full' | 'teaser';
+  cut: 'wide' | 'tall';
   /** Posting from the app needs the platform to approve it first. */
   approval: string;
 }
 
 export const PLATFORMS: Platform[] = [
-  { id: 'youtube', name: 'YouTube', cut: 'full', approval: 'Google API audit (free) to post publicly.' },
-  { id: 'facebook', name: 'Facebook', cut: 'full', approval: 'Meta app review (free).' },
-  { id: 'tiktok', name: 'TikTok', cut: 'teaser', approval: 'TikTok content posting audit (free).' },
+  { id: 'youtube', name: 'YouTube', cut: 'wide', approval: 'Google API audit (free) to post publicly.' },
+  { id: 'facebook', name: 'Facebook', cut: 'wide', approval: 'Meta app review (free).' },
+  { id: 'tiktok', name: 'TikTok', cut: 'tall', approval: 'TikTok content posting audit (free).' },
   {
     id: 'instagram',
     name: 'Instagram',
-    cut: 'teaser',
+    cut: 'tall',
     approval: 'Creator account linked to a Facebook Page.',
   },
-  { id: 'x', name: 'X', cut: 'teaser', approval: 'X API access; may be paid.' },
+  { id: 'x', name: 'X', cut: 'tall', approval: 'X API access; may be paid.' },
 ];
 
 export function caption(result: {

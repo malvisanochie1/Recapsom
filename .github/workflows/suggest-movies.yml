@@ -1,8 +1,6 @@
-name: Daily movie pick
+name: Suggest movies
 
 on:
-  schedule:
-    - cron: "37 6 * * *"
   workflow_dispatch:
 
 permissions:

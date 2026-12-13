@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { JobCard } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
+import { SuggestCard } from '@/features/picks/components/SuggestCard';
 
 const FIRST_SCREENFUL = 6;
 
@@ -32,6 +33,10 @@ export default function Studio() {
           </Text>
           <Button label="New recap" icon={Plus} onPress={() => router.push('/new')} />
         </Card>
+      </Appear>
+
+      <Appear step={2}>
+        <SuggestCard />
       </Appear>
 
       <View className="gap-3">

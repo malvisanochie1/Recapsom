@@ -214,7 +214,9 @@ export default function NewRecap() {
             hint={lengthHint(minutes, speed)}
             onChange={setMinutes}
           />
-          <Text variant="muted">Each one also gets a vertical teaser of about 90 seconds.</Text>
+          <Text variant="muted">
+            Each comes as a wide and a tall full video, plus a complete 3-minute version.
+          </Text>
         </Card>
       </Appear>
       <Appear step={3}>

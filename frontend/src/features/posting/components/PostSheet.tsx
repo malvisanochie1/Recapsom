@@ -41,7 +41,10 @@ export function PostSheet({ result, isVisible, onClose }: Props) {
                   <View className="mt-2 h-1.5 w-1.5 rounded-full bg-faint" />
                   <View className="flex-1">
                     <Text className="font-body-medium">
-                      {platform.name} · {platform.cut === 'full' ? 'full recap' : 'vertical teaser'}
+                      {platform.name} ·{' '}
+                      {platform.cut === 'wide'
+                        ? 'full recap, wide'
+                        : 'full recap, tall, plus the 3-minute version'}
                     </Text>
                     <Text variant="muted">Not connected yet. Needs: {platform.approval}</Text>
                   </View>

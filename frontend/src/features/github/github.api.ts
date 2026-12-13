@@ -1,7 +1,7 @@
 import { requestJson, ServiceError } from '@/lib/http';
 
 import { bytesToBase64, sealForGitHub } from './sealed-box';
-import { STUDIO_WORKFLOWS } from './studio-workflow';
+import { STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
 
 const API = 'https://api.github.com';
 const SERVICE = 'GitHub';
@@ -126,4 +126,26 @@ export async function startRerender(
       body: JSON.stringify({ ref: 'main', inputs: { job: inputs.job, recap: String(inputs.recap) } }),
     },
   );
+}
+
+/**
+ * Asks the studio for recent movie picks; they arrive in Telegram. A studio set up before this
+ * button existed gets the missing workflow added first.
+ */
+export async function startSuggestions(token: string, repo: Repo): Promise<void> {
+  const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${SUGGEST_WORKFLOW_FILE}/dispatches`;
+  const dispatch = () =>
+    requestJson(SERVICE, url, {
+      method: 'POST',
+      headers: { ...headers(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main' }),
+    });
+  try {
+    await dispatch();
+  } catch (error) {
+    if (!(error instanceof ServiceError) || error.status !== 404) throw error;
+    await installStudioWorkflow(token, repo);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await dispatch();
+  }
 }

@@ -92,7 +92,31 @@ ${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join(
             ghcr.io/malvisanochie1/recapsom-engine:latest rerender --job "$JOB" --recap "$RECAP"
 `;
 
+const SUGGEST_WORKFLOW = `name: Suggest movies
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suggest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Send picks
+        env:
+${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n')}
+        run: |
+          docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} \\
+            ghcr.io/malvisanochie1/recapsom-engine:latest suggest
+`;
+
+export const SUGGEST_WORKFLOW_FILE = 'suggest-movies.yml';
+
 export const STUDIO_WORKFLOWS = [
   { path: '.github/workflows/recap.yml', content: RECAP_WORKFLOW },
   { path: '.github/workflows/rerender.yml', content: RERENDER_WORKFLOW },
+  { path: `.github/workflows/${SUGGEST_WORKFLOW_FILE}`, content: SUGGEST_WORKFLOW },
 ];

@@ -26,7 +26,8 @@
 
 Recapsom turns a movie you have the right to use into ready-to-post recap videos. It studies the film once, finds
 its deepest and most relatable lessons, and tells the whole story through each one: a full landscape recap for
-YouTube and Facebook, and a vertical teaser for TikTok, Instagram and X. The heavy work runs in the cloud, so the
+YouTube and Facebook, the same full recap in tall format for TikTok and Instagram, and a complete 3-minute
+version. The heavy work runs in the cloud, so the
 phone only starts jobs and plays the results.
 
 ## Features
@@ -123,7 +124,7 @@ Repository secrets, written by the app during setup:
 ## Roadmap
 
 - One-tap posting to YouTube, Facebook, Instagram, TikTok and X as each platform approves the app.
-- A daily movie suggestion, and a blocklist that learns from claims.
+- Movie suggestions on request (recent releases only), and a blocklist that learns from claims.
 - Your own narration voice as an optional add-on.
 
 ## License
