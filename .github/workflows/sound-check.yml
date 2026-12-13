@@ -1,0 +1,56 @@
+name: Sound check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+      - name: Count
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+        run: |
+          python - <<'PY'
+          import json, os, tempfile
+          from pathlib import Path
+          from recapsom.clients.b2 import B2Client
+          from recapsom.sound.library import cue_time, LIBRARY_PREFIX
+          from recapsom.models import Word
+          b2 = B2Client(os.environ["B2_KEY_ID"].strip(), os.environ["B2_APP_KEY"].strip(), os.environ["B2_BUCKET_NAME"].strip())
+          print("library files:", len([n for n in b2.list_names(LIBRARY_PREFIX) if n.endswith(".wav")]))
+          names = [n for n in b2.list_names("out/") if n.endswith("recap-1/project.json")]
+          print("projects:", len(names))
+          path = Path(tempfile.mkdtemp()) / "p.json"
+          b2.download(sorted(names)[-1], path)
+          p = json.loads(path.read_text())
+          for key in ("script", "shortScript"):
+              beats = (p.get(key) or {}).get("beats", [])
+              asked = [b for b in beats if b.get("sound")]
+              print(key, "beats", len(beats), "asking for a sound", len(asked), "keys", sorted(beats[0].keys()) if beats else [])
+          tl = p.get("main", [])
+          print("timeline items", len(tl), "keys", sorted(tl[0].keys()) if tl else [])
+          print("items with words", sum(1 for t in tl if t.get("words")), "with sounds", sum(1 for t in tl if t.get("sounds")))
+          PY
