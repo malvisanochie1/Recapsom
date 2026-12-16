@@ -8,8 +8,10 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           node - <<'JS'
+          const list = await (await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY.trim()}` } })).json();
+          console.log("models", list.data.map((m) => m.id).sort().join(" "));
           const body = {
-            model: "llama-3.3-70b-versatile", temperature: 0.3, max_tokens: 400,
+            model: "openai/gpt-oss-120b", temperature: 0.3, max_tokens: 400,
             response_format: { type: "json_object" },
             messages: [
               { role: "system", content: 'Reply with only a JSON object: {"reply": str, "action": "none"}' },
