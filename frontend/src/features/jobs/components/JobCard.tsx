@@ -25,7 +25,7 @@ export function stageLabel(stage: Stage | undefined, recap?: number, of?: number
 }
 
 export function JobCard({ job }: { job: JobEntry }) {
-  const { data } = useJobStatus(job.id);
+  const { data } = useJobStatus(job.id, job.createdAt, { watch: false });
   const date = new Date(job.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
     <PressableScale

@@ -198,7 +198,7 @@ function ResultCard({
 export default function JobScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const job = useJobsStore((s) => s.jobs.find((j) => j.id === id));
-  const { data, isError, refetch } = useJobStatus(id);
+  const { data, isError, refetch } = useJobStatus(id, job?.createdAt, { watch: true });
   const stage = data?.stage ?? 'queued';
 
   return (
