@@ -82,3 +82,12 @@ create table if not exists public.bot_jobs (
 );
 alter table public.bot_jobs enable row level security;
 revoke all on public.bot_jobs from anon, authenticated;
+
+-- The last few lines of the owner's chat with the bot, so it can follow a conversation.
+create table if not exists public.bot_history (
+  chat_id text primary key check (chat_id ~ '^-?[0-9]{1,20}$'),
+  messages jsonb not null default '[]'::jsonb check (pg_column_size(messages) < 32768),
+  updated_at timestamptz not null default now()
+);
+alter table public.bot_history enable row level security;
+revoke all on public.bot_history from anon, authenticated;

@@ -394,6 +394,7 @@ interface JobStatus {
   recap?: number;
   of?: number;
   step?: string;
+  started?: number;
   reason?: string;
   results?: { number: number; title: string; link: string }[];
 }
@@ -405,24 +406,58 @@ function ago(seconds: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
 }
 
+/** Where in its recap each step sits, in the order the engine runs them. */
+const STEP_SHARE: Record<string, number> = {
+  "writing the script": 0.05,
+  "writing the 3-minute version": 0.25,
+  "rendering the wide video": 0.35,
+  "making the tall video": 0.7,
+  "rendering the 3-minute video": 0.8,
+  "uploading and sending the videos": 0.95,
+};
+
+/** A fair estimate of how far a job is, from its last reported step. */
+function percent(status: JobStatus): number {
+  switch (status.stage) {
+    case "queued":
+    case "starting":
+      return 2;
+    case "studying": {
+      // Watching usually takes 20 to 40 minutes; count it as the first 30%.
+      const minutes = (Date.now() / 1000 - (status.started ?? status.updated)) / 60;
+      return Math.round(5 + Math.min(24, minutes * 0.8));
+    }
+    case "making": {
+      const of = Math.max(1, status.of ?? 1);
+      const share = STEP_SHARE[status.step ?? ""] ?? 0.05;
+      return Math.min(99, Math.round(30 + (70 * ((status.recap ?? 1) - 1 + share)) / of));
+    }
+    case "done":
+      return 100;
+    default:
+      return 0;
+  }
+}
+
 function describe(title: string, status: JobStatus | null, started: Date): string {
   const since = ago(started.getTime() / 1000);
   if (!status) return `🎬 ${title}: waiting to start (sent ${since}).`;
   const ready = status.results?.length ?? 0;
+  const progress = `about ${percent(status)}% done`;
   switch (status.stage) {
     case "queued":
     case "starting":
-      return `🎬 ${title}: getting the movie ready (started ${since}).`;
+      return `🎬 ${title}: getting the movie ready, ${progress} (started ${since}).`;
     case "studying":
-      return `🎬 ${title}: watching the movie (started ${since}). This takes the longest at the start.`;
+      return `🎬 ${title}: watching the movie, ${progress} (started ${since}).`;
     case "making":
       return (
-        `🎬 ${title}: making recap ${status.recap ?? 1} of ${status.of ?? "?"}` +
+        `🎬 ${title}: recap ${status.recap ?? 1} of ${status.of ?? "?"}` +
         (status.step ? `, ${status.step}` : "") +
-        `. ${ready} ready so far (started ${since}).`
+        `, ${progress}. ${ready} ready so far (started ${since}).`
       );
     case "done":
-      return `✅ ${title}: done, ${ready} recaps. The videos are above in this chat.`;
+      return `✅ ${title}: done, ${ready} recaps. The videos are in this chat.`;
     case "failed":
       return `⚠️ ${title}: stopped${status.reason ? ` (${status.reason})` : ""}.`;
     default:
@@ -430,18 +465,23 @@ function describe(title: string, status: JobStatus | null, started: Date): strin
   }
 }
 
-async function sendStatus(): Promise<void> {
+/** One line per recent job, read live from storage. */
+async function jobLines(): Promise<string[]> {
   const jobs = await sql`
     select job_id, title, created_at from public.bot_jobs
     where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 3`;
-  if (!jobs.length) return say("No recaps started from here yet. Send me a movie to start one.");
+  if (!jobs.length) return [];
   const auth = await storageAuth();
-  const lines = await Promise.all(
+  return await Promise.all(
     jobs.map(async (job) =>
       describe(String(job.title), await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`), job.created_at)
     ),
   );
-  await say(lines.join("\n\n"));
+}
+
+async function sendStatus(): Promise<void> {
+  const lines = await jobLines();
+  await say(lines.length ? lines.join("\n\n") : "No recaps started from here yet. Send me a movie to start one.");
 }
 
 const SAMPLE_BASE = () => `https://raw.githubusercontent.com/${GITHUB_REPO}/main/frontend/assets/voices`;
@@ -460,11 +500,149 @@ async function sendVoiceSamples(): Promise<void> {
   }
 }
 
-const ASKS_FOR_VOICES = /\b(hear|listen|sample|samples|sound like)\b.*\bvoices?\b|\bvoices?\b.*\b(hear|listen|sample)/i;
 const ASKS_FOR_STATUS = /\b(done|ready|finished|status|progress|how far|how long|still)\b/i;
 
 function isQuestion(text: string): boolean {
   return /\?\s*$/.test(text) || /^(can|could|is|are|what|how|when|where|why|do|does|will)\b/i.test(text);
+}
+
+// ---------- Conversation ----------
+
+type Turn = { role: "user" | "assistant"; content: string };
+
+async function loadHistory(): Promise<Turn[]> {
+  const found = await sql`select messages from public.bot_history where chat_id = ${OWNER_CHAT_ID}`;
+  return (found[0]?.messages as Turn[] | undefined) ?? [];
+}
+
+async function remember(turns: Turn[]): Promise<void> {
+  const history = [...(await loadHistory()), ...turns].slice(-12).map((t) => ({
+    role: t.role,
+    content: t.content.slice(0, 800),
+  }));
+  await sql`
+    insert into public.bot_history (chat_id, messages, updated_at)
+    values (${OWNER_CHAT_ID}, ${sql.json(history as unknown as postgres.JSONValue)}, now())
+    on conflict (chat_id) do update set messages = excluded.messages, updated_at = now()`;
+}
+
+const ACTIONS = ["none", "voices", "status", "suggest", "update", "start", "cancel", "help"] as const;
+type Action = (typeof ACTIONS)[number];
+
+interface Plan {
+  reply: string;
+  action: Action;
+  settings: Partial<Draft> & { noteAdd?: string };
+}
+
+const BRAIN = `You are the Recapsom assistant inside the owner's Telegram chat. Recapsom is his personal studio that \
+turns a movie into lesson-driven recap videos and posts nothing by itself.
+
+What Recapsom does: the owner sends a movie file (up to 2 GB) or a link, or "public domain: <name>" for a free \
+public-domain film. A cloud job then watches the whole movie (about 20 to 40 minutes), finds deep life lessons, \
+and makes each recap (about 30 to 60 minutes each): a full wide video for YouTube and Facebook, the same in \
+tall format for TikTok and Instagram, and a complete 3-minute tall version. Narration follows the story in film \
+order with the footage always showing what is said, short real dialogue clips, camera moves on every cut, and \
+sparse sound effects. Finished videos and a private 7-day watch link arrive in this chat.
+
+Settings: recaps per movie 1 to 5 (usual 3); length per recap 3 to 30 minutes (default 10; the chosen length is \
+the final length); voices: andrew (starts at 1.4x), brian (1.3x), christopher (1.5x), guy (1.4x), steffan \
+(1.5x), ryan (British, 1.5x), ava (female, 1.5x), emma (female, 1.3x), mix (a different voice per recap); \
+narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story in the same length.
+
+You can do these actions: "voices" sends the 8 voice samples as audio; "status" (you already see live status \
+below, so just answer); "suggest" asks for recent movie picks; "update" changes the setup being prepared \
+(use settings); "start" starts the prepared recap; "cancel" drops the setup; "help" explains how to start; \
+"none" just replies.
+
+Rules: reply in plain, warm, short sentences (at most 4), no markdown. Never invent progress, numbers or \
+results: use only the live status below. Only choose "start" when he clearly asks to start and the setup is \
+complete. If he asks something you cannot do, say so simply. Reply with only a JSON object: \
+{"reply": str, "action": one of the actions, "settings": {"title"?: str, "recaps"?: int, "minutes"?: int, \
+"voice"?: str, "speed"?: number or "own", "noteAdd"?: str (only real guidance for the writing, never questions)}}.`;
+
+/** Lets the assistant read the message with the live state, and pick a reply and an action. */
+async function think(text: string, draft: Draft): Promise<Plan | null> {
+  if (!GROQ_KEY) return null;
+  const lines = await jobLines().catch(() => []);
+  const state = [
+    `Now: ${new Date().toUTCString()}`,
+    `Recaps started from this chat:\n${lines.length ? lines.join("\n") : "none yet"}`,
+    `Setup being prepared: ${draft.source ? summary(draft) : "none"}`,
+    draft.source ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}` : "",
+  ].filter(Boolean).join("\n\n");
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify({
+        model: "llama-3.3-70b-versatile",
+        temperature: 0.3,
+        max_tokens: 400,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: `${BRAIN}\n\nLIVE STATE:\n${state}` },
+          ...(await loadHistory()),
+          { role: "user", content: text.slice(0, 1000) },
+        ],
+      }),
+    });
+    if (!response.ok) return null;
+    const reply = await response.json();
+    const parsed = JSON.parse(reply.choices?.[0]?.message?.content ?? "{}") as Record<string, unknown>;
+    const action = ACTIONS.includes(parsed.action as Action) ? (parsed.action as Action) : "none";
+    const raw = (parsed.settings ?? {}) as Record<string, unknown>;
+    const settings: Plan["settings"] = await readNote(JSON.stringify(raw)).catch(() => ({}));
+    if (raw.speed === "own") settings.speed = null;
+    if (typeof raw.noteAdd === "string" && raw.noteAdd.trim()) settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
+    const text_ = String(parsed.reply ?? "").trim().slice(0, 1200);
+    return { reply: text_, action, settings };
+  } catch {
+    return null;
+  }
+}
+
+function missing(draft: Draft): string[] {
+  return [
+    !draft.title && "movie name",
+    !draft.recaps && "number of recaps",
+    !draft.minutes && "length",
+    !draft.voice && "voice",
+    draft.speed === undefined && "speed",
+  ].filter((item): item is string => Boolean(item));
+}
+
+/** Carries out what the assistant decided, then shows the setup's next step when there is one. */
+async function act(plan: Plan, draft: Draft): Promise<void> {
+  if (plan.reply) await say(plan.reply);
+  switch (plan.action) {
+    case "voices":
+      await sendVoiceSamples();
+      break;
+    case "suggest":
+      await dispatch("suggest-movies.yml", {});
+      break;
+    case "cancel":
+      await clearDraft();
+      return;
+    case "help":
+      if (!plan.reply) await say(HELP);
+      break;
+    case "start":
+      if (draft.source && !missing(draft).length) {
+        await startJob(draft);
+        return;
+      }
+      break;
+    case "update": {
+      const { noteAdd, ...settings } = plan.settings;
+      draft = merge(draft, settings, noteAdd ?? "");
+      await saveDraft(draft);
+      break;
+    }
+  }
+  if (draft.source && plan.action !== "status") await askNext(draft);
 }
 
 // ---------- Messages ----------
@@ -489,8 +667,8 @@ async function onMessage(message: Message): Promise<void> {
     return say("Dropped. Send a movie whenever you're ready.");
   }
   if (/^\/status\b/i.test(text)) return sendStatus();
-  if (/^\/voices\b/i.test(text) || ASKS_FOR_VOICES.test(text)) return sendVoiceSamples();
-  if (/^\/?suggest\b/i.test(text) || /\bsuggest(ion|ions)?\b/i.test(text)) {
+  if (/^\/voices\b/i.test(text)) return sendVoiceSamples();
+  if (/^\/suggest\b/i.test(text)) {
     await dispatch("suggest-movies.yml", {});
     return say("Looking for movies now. Picks arrive here in about a minute.");
   }
@@ -527,17 +705,22 @@ async function onMessage(message: Message): Promise<void> {
     return askNext(draft);
   }
 
-  if (isQuestion(text)) {
-    if (ASKS_FOR_STATUS.test(text) || !draft.source) return sendStatus();
-    await say("I keep questions out of your note. Here's where we are:");
-    return askNext(draft);
-  }
-  if (!draft.source) return say(HELP);
-  if (draft.askingTitle && text) {
+  if (draft.askingTitle && text && !isQuestion(text)) {
     draft = { ...draft, title: text.slice(0, 120), askingTitle: false };
     await saveDraft(draft);
     return askNext(draft);
   }
+
+  const plan = await think(text, draft);
+  if (plan) {
+    await remember([{ role: "user", content: text }, { role: "assistant", content: plan.reply }]);
+    return act(plan, draft);
+  }
+
+  // The assistant is unreachable: fall back to simple rules.
+  if (ASKS_FOR_STATUS.test(text) || (isQuestion(text) && !draft.source)) return sendStatus();
+  if (!draft.source) return say(HELP);
+  if (isQuestion(text)) return askNext(draft);
   draft = merge(draft, await readNote(text), text);
   await saveDraft(draft);
   return askNext(draft);
