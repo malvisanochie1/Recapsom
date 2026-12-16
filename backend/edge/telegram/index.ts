@@ -119,7 +119,9 @@ async function loadDraft(): Promise<Draft | null> {
 
 async function saveDraft(draft: Draft): Promise<void> {
   await sql`
-    insert into public.bot_drafts (chat_id, draft, updated_at) values (${OWNER_CHAT_ID}, ${sql.json(draft as postgres.JSONValue)}, now())
+    insert into public.bot_drafts (chat_id, draft, updated_at) values (${OWNER_CHAT_ID}, ${
+    sql.json(draft as postgres.JSONValue)
+  }, now())
     on conflict (chat_id) do update set draft = excluded.draft, updated_at = now()`;
 }
 
@@ -220,10 +222,10 @@ async function askNext(draft: Draft): Promise<void> {
     return;
   }
   if (!draft.voice) {
-    await say(
-      "Which voice?",
-      rows(Object.entries(VOICES).map(([id, v]) => ({ text: v.label, callback_data: `voice:${id}` })), 3),
-    );
+    await say("Which voice?", [
+      ...rows(Object.entries(VOICES).map(([id, v]) => ({ text: v.label, callback_data: `voice:${id}` })), 3),
+      [{ text: "🔊 Hear the voices first", callback_data: "hear" }],
+    ]);
     return;
   }
   if (draft.speed === undefined) {
@@ -244,12 +246,11 @@ async function askNext(draft: Draft): Promise<void> {
 }
 
 function summary(draft: Draft): string {
-  const source =
-    draft.source?.type === "telegram"
-      ? `the file you sent (${(draft.source.size / 1024 ** 3).toFixed(2)} GB)`
-      : draft.source?.type === "url"
-        ? "the link you sent"
-        : "a free public-domain copy";
+  const source = draft.source?.type === "telegram"
+    ? `the file you sent (${(draft.source.size / 1024 ** 3).toFixed(2)} GB)`
+    : draft.source?.type === "url"
+    ? "the link you sent"
+    : "a free public-domain copy";
   const speed = draft.speed === null ? "each voice's own speed" : `${draft.speed}x`;
   return [
     "Ready to start:",
@@ -276,17 +277,38 @@ async function sha1(data: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+interface StorageAuth {
+  accountId: string;
+  authorizationToken: string;
+  apiInfo: { storageApi: { apiUrl: string; downloadUrl: string } };
+}
+
+async function storageAuth(): Promise<StorageAuth> {
+  const basic = btoa(`${env("B2_KEY_ID")}:${env("B2_APP_KEY")}`);
+  const response = await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", {
+    headers: { Authorization: `Basic ${basic}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error(`storage sign-in refused (${response.status})`);
+  return await response.json();
+}
+
+/** Reads a small JSON file from the private bucket, or null when it isn't there. */
+async function readJson<T>(auth: StorageAuth, name: string): Promise<T | null> {
+  const path = name.split("/").map(encodeURIComponent).join("/");
+  const url = `${auth.apiInfo.storageApi.downloadUrl}/file/${encodeURIComponent(env("B2_BUCKET_NAME"))}/${path}`;
+  const response = await fetch(url, {
+    headers: { Authorization: auth.authorizationToken },
+    signal: AbortSignal.timeout(15_000),
+  });
+  return response.ok ? ((await response.json()) as T) : null;
+}
+
 /** Writes small JSON files to the private bucket with the native B2 API. */
 async function storeJson(files: Record<string, unknown>): Promise<void> {
-  const basic = btoa(`${env("B2_KEY_ID")}:${env("B2_APP_KEY")}`);
-  const auth = await (
-    await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", {
-      headers: { Authorization: `Basic ${basic}` },
-      signal: AbortSignal.timeout(15_000),
-    })
-  ).json();
-  const api = auth.apiInfo.storageApi.apiUrl as string;
-  const headers = { Authorization: auth.authorizationToken as string, "Content-Type": "application/json" };
+  const auth = await storageAuth();
+  const api = auth.apiInfo.storageApi.apiUrl;
+  const headers = { Authorization: auth.authorizationToken, "Content-Type": "application/json" };
   const buckets = await (
     await fetch(`${api}/b2api/v3/b2_list_buckets`, {
       method: "POST",
@@ -357,8 +379,92 @@ async function startJob(draft: Draft): Promise<void> {
     insert into public.jobs (user_id, id, title, recaps)
     select user_id, ${id}, ${draft.title}, ${draft.recaps} from public.studios where telegram_chat_id = ${OWNER_CHAT_ID}
     on conflict do nothing`;
+  await sql`insert into public.bot_jobs (chat_id, job_id, title) values (${OWNER_CHAT_ID}, ${id}, ${draft.title})`;
   await clearDraft();
-  await say(`Started ✅ ${draft.title}\nProgress and the finished videos will arrive here.`);
+  await say(
+    `Started ✅ ${draft.title}\nProgress and the finished videos will arrive here. Ask “is it done?” any time.`,
+  );
+}
+
+// ---------- Answers ----------
+
+interface JobStatus {
+  stage: string;
+  updated: number;
+  recap?: number;
+  of?: number;
+  step?: string;
+  reason?: string;
+  results?: { number: number; title: string; link: string }[];
+}
+
+function ago(seconds: number): string {
+  const minutes = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
+}
+
+function describe(title: string, status: JobStatus | null, started: Date): string {
+  const since = ago(started.getTime() / 1000);
+  if (!status) return `🎬 ${title}: waiting to start (sent ${since}).`;
+  const ready = status.results?.length ?? 0;
+  switch (status.stage) {
+    case "queued":
+    case "starting":
+      return `🎬 ${title}: getting the movie ready (started ${since}).`;
+    case "studying":
+      return `🎬 ${title}: watching the movie (started ${since}). This takes the longest at the start.`;
+    case "making":
+      return (
+        `🎬 ${title}: making recap ${status.recap ?? 1} of ${status.of ?? "?"}` +
+        (status.step ? `, ${status.step}` : "") +
+        `. ${ready} ready so far (started ${since}).`
+      );
+    case "done":
+      return `✅ ${title}: done, ${ready} recaps. The videos are above in this chat.`;
+    case "failed":
+      return `⚠️ ${title}: stopped${status.reason ? ` (${status.reason})` : ""}.`;
+    default:
+      return `🎬 ${title}: ${status.stage}, last update ${ago(status.updated)}.`;
+  }
+}
+
+async function sendStatus(): Promise<void> {
+  const jobs = await sql`
+    select job_id, title, created_at from public.bot_jobs
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 3`;
+  if (!jobs.length) return say("No recaps started from here yet. Send me a movie to start one.");
+  const auth = await storageAuth();
+  const lines = await Promise.all(
+    jobs.map(async (job) =>
+      describe(String(job.title), await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`), job.created_at)
+    ),
+  );
+  await say(lines.join("\n\n"));
+}
+
+const SAMPLE_BASE = () => `https://raw.githubusercontent.com/${GITHUB_REPO}/main/frontend/assets/voices`;
+
+/** Plays each voice reading the same line, at natural speed. */
+async function sendVoiceSamples(): Promise<void> {
+  await say("Here's each voice reading the same line, at natural speed (recaps play faster):");
+  for (const [id, voice] of Object.entries(VOICES)) {
+    if (id === "mix") continue;
+    await telegram("sendAudio", {
+      chat_id: OWNER_CHAT_ID,
+      audio: `${SAMPLE_BASE()}/${id}.mp3`,
+      title: voice.label,
+      performer: `Starts at ${voice.speed}x`,
+    });
+  }
+}
+
+const ASKS_FOR_VOICES = /\b(hear|listen|sample|samples|sound like)\b.*\bvoices?\b|\bvoices?\b.*\b(hear|listen|sample)/i;
+const ASKS_FOR_STATUS = /\b(done|ready|finished|status|progress|how far|how long|still)\b/i;
+
+function isQuestion(text: string): boolean {
+  return /\?\s*$/.test(text) || /^(can|could|is|are|what|how|when|where|why|do|does|will)\b/i.test(text);
 }
 
 // ---------- Messages ----------
@@ -369,6 +475,7 @@ const HELP = [
   "I'll ask with buttons for anything you leave out, then start it.",
   "",
   "For a free public-domain film, send: public domain: Night of the Living Dead",
+  "/status – how your recaps are doing · /voices – hear the voices",
   "/suggest – movie ideas · /cancel – drop the current setup",
 ].join("\n");
 
@@ -381,7 +488,9 @@ async function onMessage(message: Message): Promise<void> {
     await clearDraft();
     return say("Dropped. Send a movie whenever you're ready.");
   }
-  if (/^\/?suggest\b/i.test(text)) {
+  if (/^\/status\b/i.test(text)) return sendStatus();
+  if (/^\/voices\b/i.test(text) || ASKS_FOR_VOICES.test(text)) return sendVoiceSamples();
+  if (/^\/?suggest\b/i.test(text) || /\bsuggest(ion|ions)?\b/i.test(text)) {
     await dispatch("suggest-movies.yml", {});
     return say("Looking for movies now. Picks arrive here in about a minute.");
   }
@@ -390,7 +499,8 @@ async function onMessage(message: Message): Promise<void> {
 
   if (file) {
     const fileName = String(file.file_name ?? "movie.mp4");
-    const isVideo = message.video || String(file.mime_type ?? "").startsWith("video/") || VIDEO_EXTENSIONS.test(fileName);
+    const isVideo = message.video || String(file.mime_type ?? "").startsWith("video/") ||
+      VIDEO_EXTENSIONS.test(fileName);
     if (!isVideo) return say("That doesn't look like a video file. Send the movie as an MP4, MKV, MOV or similar.");
     const size = Number(file.file_size ?? 0);
     if (size > MAX_FILE_BYTES) return say("That file is over Telegram's limit. Send a link to it instead.");
@@ -417,6 +527,11 @@ async function onMessage(message: Message): Promise<void> {
     return askNext(draft);
   }
 
+  if (isQuestion(text)) {
+    if (ASKS_FOR_STATUS.test(text) || !draft.source) return sendStatus();
+    await say("I keep questions out of your note. Here's where we are:");
+    return askNext(draft);
+  }
   if (!draft.source) return say(HELP);
   if (draft.askingTitle && text) {
     draft = { ...draft, title: text.slice(0, 120), askingTitle: false };
@@ -437,6 +552,10 @@ async function onButton(query: ButtonPress): Promise<void> {
   if (key === "cancel") {
     await clearDraft();
     return say("Dropped. Send a movie whenever you're ready.");
+  }
+  if (key === "hear") {
+    await sendVoiceSamples();
+    return askNext(draft);
   }
   if (!draft.source) return say(HELP);
   if (key === "start") {

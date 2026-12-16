@@ -71,3 +71,14 @@ revoke all on public.bot_drafts from anon, authenticated;
 -- Which Telegram chat belongs to which studio, so jobs started in Telegram show in the app.
 alter table public.studios add column if not exists telegram_chat_id text
   check (telegram_chat_id is null or telegram_chat_id ~ '^-?[0-9]{1,20}$');
+
+-- Jobs the bot started, so "is it done?" can be answered in the chat.
+create table if not exists public.bot_jobs (
+  chat_id text not null check (chat_id ~ '^-?[0-9]{1,20}$'),
+  job_id text not null check (job_id ~ '^[A-Za-z0-9_-]{6,64}$'),
+  title text not null check (char_length(title) <= 200),
+  created_at timestamptz not null default now(),
+  primary key (chat_id, job_id)
+);
+alter table public.bot_jobs enable row level security;
+revoke all on public.bot_jobs from anon, authenticated;

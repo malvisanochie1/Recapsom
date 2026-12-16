@@ -75,6 +75,8 @@ async function main(): Promise<void> {
     body: JSON.stringify({
       commands: [
         { command: "help", description: "How to start a recap from here" },
+        { command: "status", description: "How your recaps are doing" },
+        { command: "voices", description: "Hear the narration voices" },
         { command: "suggest", description: "Movie ideas" },
         { command: "cancel", description: "Drop the current setup" },
       ],
