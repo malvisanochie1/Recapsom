@@ -14,7 +14,8 @@
     "web-storage": "tsx src/web-storage/index.ts",
     "database": "tsx src/database/index.ts",
     "import-keys": "tsx src/import-keys/index.ts",
-    "keep-awake": "tsx src/keep-awake/index.ts"
+    "keep-awake": "tsx src/keep-awake/index.ts",
+    "telegram-setup": "tsx src/telegram-setup/index.ts"
   },
   "dependencies": {
     "blakejs": "^1.2.1",

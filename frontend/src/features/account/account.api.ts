@@ -139,8 +139,11 @@ export async function enterStudio(password: string): Promise<void> {
   }
 
   if (row && studioKey) {
-    if (row.vault) await applyValues(openValues(row.vault, studioKey));
-    else if (isLocalComplete) await saveVault(id, studioKey, local);
+    if (row.vault) {
+      const values = openValues(row.vault, studioKey);
+      await applyValues(values);
+      await saveVault(id, studioKey, values);
+    } else if (isLocalComplete) await saveVault(id, studioKey, local);
   } else {
     studioKey = newStudioKey();
     const vault = isLocalComplete ? sealValues(local, studioKey) : null;
@@ -161,9 +164,15 @@ export async function enterStudio(password: string): Promise<void> {
 }
 
 async function saveVault(id: string, studioKey: Uint8Array, values: Record<string, string>): Promise<void> {
+  // The chat id links the Telegram bot to this account, so jobs started there show in the app.
+  const chatId = (values.telegramChatId ?? '').trim();
   const { error } = await supabase()
     .from('studios')
-    .update({ vault: sealValues(values, studioKey), updated_at: new Date().toISOString() })
+    .update({
+      vault: sealValues(values, studioKey),
+      telegram_chat_id: /^-?\d{1,20}$/.test(chatId) ? chatId : null,
+      updated_at: new Date().toISOString(),
+    })
     .eq('user_id', id);
   if (error) throw explain(error);
 }

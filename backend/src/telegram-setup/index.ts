@@ -1,0 +1,92 @@
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+import { requireEnv } from "../lib/env.js";
+import { CheckError } from "../lib/errors.js";
+import { requestJson } from "../lib/http.js";
+import { projectRef } from "../lib/supabase-admin.js";
+
+/**
+ * Installs the Telegram bot: deploys the edge function, gives it its keys as function secrets,
+ * and points the bot's webhook at it with a fresh secret. Runs from GitHub Actions only.
+ */
+const FUNCTION = "telegram";
+
+function adminHeaders(): Record<string, string> {
+  return { Authorization: `Bearer ${requireEnv("SUPABASE_ACCESS_TOKEN")}` };
+}
+
+async function deploy(ref: string): Promise<void> {
+  const code = await readFile(new URL("../../edge/telegram/index.ts", import.meta.url));
+  const form = new FormData();
+  form.append("metadata", JSON.stringify({ entrypoint_path: "index.ts", name: FUNCTION, verify_jwt: false }));
+  form.append("file", new Blob([code], { type: "application/typescript" }), "index.ts");
+  const response = await fetch(`https://api.supabase.com/v1/projects/${ref}/functions/deploy?slug=${FUNCTION}`, {
+    method: "POST",
+    headers: adminHeaders(),
+    body: form,
+  });
+  if (!response.ok) throw new CheckError(`deploying the bot was refused (HTTP ${response.status})`);
+}
+
+async function setSecrets(ref: string, secrets: Record<string, string>): Promise<void> {
+  await requestJson(`https://api.supabase.com/v1/projects/${ref}/secrets`, {
+    method: "POST",
+    headers: { ...adminHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify(Object.entries(secrets).map(([name, value]) => ({ name, value }))),
+  });
+}
+
+async function main(): Promise<void> {
+  const ref = projectRef();
+  const botToken = requireEnv("TELEGRAM_BOT_TOKEN");
+  const webhookSecret = randomBytes(32).toString("hex");
+
+  await deploy(ref);
+  console.log("Bot deployed.");
+
+  await setSecrets(ref, {
+    BOT_TOKEN: botToken,
+    OWNER_CHAT_ID: requireEnv("TELEGRAM_CHAT_ID"),
+    WEBHOOK_SECRET: webhookSecret,
+    GITHUB_TOKEN: requireEnv("TELEGRAM_GITHUB_TOKEN"),
+    GITHUB_REPO: requireEnv("GITHUB_REPOSITORY"),
+    GROQ_KEY: requireEnv("GROQ_API_KEY"),
+    B2_KEY_ID: requireEnv("B2_KEY_ID"),
+    B2_APP_KEY: requireEnv("B2_APP_KEY"),
+    B2_BUCKET_NAME: requireEnv("B2_BUCKET_NAME"),
+  });
+  console.log("Bot keys stored.");
+
+  await requestJson(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: `https://${ref}.supabase.co/functions/v1/${FUNCTION}`,
+      secret_token: webhookSecret,
+      allowed_updates: ["message", "callback_query"],
+      drop_pending_updates: true,
+      max_connections: 5,
+    }),
+  });
+  await requestJson(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      commands: [
+        { command: "help", description: "How to start a recap from here" },
+        { command: "suggest", description: "Movie ideas" },
+        { command: "cancel", description: "Drop the current setup" },
+      ],
+    }),
+  });
+  const info = await requestJson<{ result: { url: string; pending_update_count: number } }>(
+    `https://api.telegram.org/bot${botToken}/getWebhookInfo`,
+  );
+  console.log(`Telegram is connected to the bot: ${info.result.url ? "yes" : "no"}.`);
+}
+
+main().catch((error: unknown) => {
+  console.log(`Bot setup failed: ${error instanceof CheckError ? error.message : "unexpected error"}`);
+  process.exit(1);
+});

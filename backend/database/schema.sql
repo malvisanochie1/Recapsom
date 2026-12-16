@@ -57,3 +57,17 @@ create trigger limit_jobs before insert on public.jobs for each row execute func
 create or replace function public.ping() returns integer language sql stable set search_path = '' as 'select 1';
 revoke all on function public.ping() from public;
 grant execute on function public.ping() to anon, authenticated;
+
+-- Telegram bot: the half-finished setup of a recap started from the owner's chat. Only the bot
+-- (server side) touches this table; no app user can read it.
+create table if not exists public.bot_drafts (
+  chat_id text primary key check (chat_id ~ '^-?[0-9]{1,20}$'),
+  draft jsonb not null check (pg_column_size(draft) < 8192),
+  updated_at timestamptz not null default now()
+);
+alter table public.bot_drafts enable row level security;
+revoke all on public.bot_drafts from anon, authenticated;
+
+-- Which Telegram chat belongs to which studio, so jobs started in Telegram show in the app.
+alter table public.studios add column if not exists telegram_chat_id text
+  check (telegram_chat_id is null or telegram_chat_id ~ '^-?[0-9]{1,20}$');

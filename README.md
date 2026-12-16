@@ -124,6 +124,7 @@ Repository secrets, written by the app during setup:
 ## Roadmap
 
 - One-tap posting to YouTube, Facebook, Instagram, TikTok and X as each platform approves the app.
+- Start recaps from Telegram: send the movie (or a link) with a note, pick the rest with buttons.
 - Movie suggestions on request (recent releases only), and a blocklist that learns from claims.
 - Your own narration voice as an optional add-on.
 
