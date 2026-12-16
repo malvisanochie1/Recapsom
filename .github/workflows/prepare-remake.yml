@@ -1,0 +1,53 @@
+name: Prepare a remake
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+      - name: Copy the job for one more recap
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+        run: |
+          python - <<'PY'
+          import os, secrets, string, time
+          from recapsom.clients.b2 import B2Client
+          b2 = B2Client(os.environ["B2_KEY_ID"].strip(), os.environ["B2_APP_KEY"].strip(), os.environ["B2_BUCKET_NAME"].strip())
+          newest = None
+          for name in b2.list_names("jobs/"):
+              if not name.endswith("/job.json"):
+                  continue
+              job = b2.get_json(name) or {}
+              if job.get("from") == "telegram" and (newest is None or job.get("created", 0) > newest[1].get("created", 0)):
+                  newest = (name, job)
+          name, job = newest
+          new_id = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
+          job.update(recaps=1, created=int(time.time() * 1000), note="")
+          b2.put_json(f"jobs/{new_id}/job.json", job)
+          b2.put_json(f"jobs/{new_id}/status.json", {"stage": "queued", "updated": int(time.time())})
+          print(f"NEW_JOB={new_id} MINUTES={int(job['minutes'])}")
+          PY
