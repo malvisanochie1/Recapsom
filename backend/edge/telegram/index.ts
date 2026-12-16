@@ -131,34 +131,58 @@ async function clearDraft(): Promise<void> {
 
 // ---------- Understanding the owner's note ----------
 
+/** Groq's free models change over time, so each request tries these in order. */
+const CHAT_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+
+async function askModel(messages: { role: string; content: string }[], temperature: number): Promise<string | null> {
+  for (const model of CHAT_MODELS) {
+    try {
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20_000),
+        body: JSON.stringify({
+          model,
+          temperature,
+          max_tokens: 1500,
+          response_format: { type: "json_object" },
+          messages,
+        }),
+      });
+      if (!response.ok) {
+        console.log(`model ${model} refused (${response.status})`);
+        continue;
+      }
+      const reply = await response.json();
+      const content = reply.choices?.[0]?.message?.content;
+      if (typeof content === "string" && content.trim()) return content;
+    } catch {
+      console.log(`model ${model} did not answer`);
+    }
+  }
+  return null;
+}
+
 /** Reads settings out of a note like "2 recaps, 15 minutes, use Ryan at 1.5x". Anything unclear is left out. */
 async function readNote(text: string): Promise<Partial<Draft>> {
   if (!GROQ_KEY || text.trim().length < 3) return {};
   try {
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content:
-              "Extract recap settings from the user's note. Reply with a JSON object using only the keys the note " +
-              'actually states: "title" (the movie name), "recaps" (number of recaps), "minutes" (length of each ' +
-              'recap), "voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, mix), "speed" ' +
-              "(narration speed like 1.5). Leave out anything not stated.",
-          },
-          { role: "user", content: text.slice(0, 600) },
-        ],
-      }),
-    });
-    if (!response.ok) return {};
-    const reply = await response.json();
-    const parsed = JSON.parse(reply.choices?.[0]?.message?.content ?? "{}") as Record<string, unknown>;
+    const content = await askModel(
+      [
+        {
+          role: "system",
+          content:
+            "Extract recap settings from the user's note. Reply with a JSON object using only the keys the note " +
+            'actually states: "title" (the movie name), "recaps" (number of recaps), "minutes" (length of each ' +
+            'recap), "voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, mix), "speed" ' +
+            "(narration speed like 1.5). Leave out anything not stated.",
+        },
+        { role: "user", content: text.slice(0, 600) },
+      ],
+      0,
+    );
+    if (!content) return {};
+    const parsed = JSON.parse(content) as Record<string, unknown>;
     const out: Partial<Draft> = {};
     if (typeof parsed.title === "string" && parsed.title.trim()) out.title = parsed.title.trim().slice(0, 120);
     const recaps = Number(parsed.recaps);
@@ -572,25 +596,16 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     draft.source ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}` : "",
   ].filter(Boolean).join("\n\n");
   try {
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(20_000),
-      body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
-        temperature: 0.3,
-        max_tokens: 400,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: `${BRAIN}\n\nLIVE STATE:\n${state}` },
-          ...(await loadHistory()),
-          { role: "user", content: text.slice(0, 1000) },
-        ],
-      }),
-    });
-    if (!response.ok) return null;
-    const reply = await response.json();
-    const parsed = JSON.parse(reply.choices?.[0]?.message?.content ?? "{}") as Record<string, unknown>;
+    const content = await askModel(
+      [
+        { role: "system", content: `${BRAIN}\n\nLIVE STATE:\n${state}` },
+        ...(await loadHistory()),
+        { role: "user", content: text.slice(0, 1000) },
+      ],
+      0.3,
+    );
+    if (!content) return null;
+    const parsed = JSON.parse(content) as Record<string, unknown>;
     const action = ACTIONS.includes(parsed.action as Action) ? (parsed.action as Action) : "none";
     const raw = (parsed.settings ?? {}) as Record<string, unknown>;
     const settings: Plan["settings"] = await readNote(JSON.stringify(raw)).catch(() => ({}));
