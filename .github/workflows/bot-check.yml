@@ -1,0 +1,13 @@
+name: Bot check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        run: |
+          U="${SUPABASE_URL%/}/functions/v1/telegram"
+          echo "no secret: $(curl -s -o /dev/null -w '%{http_code}' -X POST "$U" -d '{}')"
+          echo "wrong secret: $(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'x-telegram-bot-api-secret-token: nope' "$U" -d '{}')"
+          echo "get: $(curl -s -o /dev/null -w '%{http_code}' "$U")"
