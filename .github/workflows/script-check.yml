@@ -1,0 +1,80 @@
+name: Script check
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job whose movie and lessons are used
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the engine
+        run: |
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+
+      - name: Write one script and measure how its footage follows it (numbers only)
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          JOB: ${{ inputs.job }}
+        run: |
+          python - <<'PY'
+          import os, statistics
+          from recapsom.clients.b2 import B2Client
+          from recapsom.clients.gemini import GeminiClient
+          from recapsom.clients.groq import GroqClient
+          from recapsom.config import Settings
+          from recapsom.edit.matcher import Footage
+          from recapsom.jobs.source import JobSpec
+          from recapsom.models import Lesson, Study
+          from recapsom.study.service import study_key
+          from recapsom.writing.writer import Writer
+          env = {k: os.environ[k].strip() for k in ("B2_KEY_ID", "B2_APP_KEY", "B2_BUCKET_NAME", "GROQ_API_KEY", "GEMINI_API_KEY", "JOB")}
+          b2 = B2Client(env["B2_KEY_ID"], env["B2_APP_KEY"], env["B2_BUCKET_NAME"])
+          spec = JobSpec.from_json(env["JOB"], b2.get_json(f"jobs/{env['JOB']}/job.json"))
+          study = Study.from_json(b2.get_json(study_key(spec.movie_id)))
+          lesson = Lesson(**b2.get_json(f"jobs/{env['JOB']}/progress.json")["lessons"][0])
+          writer = Writer(GeminiClient(env["GEMINI_API_KEY"]), GroqClient(env["GROQ_API_KEY"]))
+          script = writer.write_script(study, lesson, 10, set(), [], 1.5, short=True)
+          narration = [b for b in script.beats if b.kind == "narration"]
+          print("beats", len(script.beats), "narration", len(narration), "clips", len(script.beats) - len(narration))
+          timed = [b for b in narration if b.moment_start is not None]
+          print("narration beats with a film moment", len(timed))
+          spans = [b.moment_end - b.moment_start for b in timed]
+          print("moment length (s): median", round(statistics.median(spans or [0])), "max", round(max(spans or [0])))
+          back = sum(1 for a, c in zip(timed[1:], timed[2:]) if c.moment_start < a.moment_start - 60)
+          print("moments that jump back >60s (after the hook)", back, "of", max(len(timed) - 2, 0))
+          shots = {s.index: s for s in study.shots}
+          named = [(b, shots[i]) for b in timed for i in b.shots if i in shots]
+          inside = sum(1 for b, s in named if s.end >= b.moment_start - 5 and s.start <= b.moment_end + 5)
+          print("named shots inside their moment", inside, "of", len(named))
+          footage = Footage(study, Settings().rules)
+          cuts = near = 0
+          for beat in narration:
+              for seg in footage.fill(beat, 8.0, 1.5):
+                  cuts += 1
+                  if beat.moment_start is not None and beat.moment_start - 20 <= seg.start <= beat.moment_end + 20:
+                      near += 1
+          print("cuts", cuts, "taken from within 20s of the moment", near)
+          PY
