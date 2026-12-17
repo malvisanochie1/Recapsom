@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ShieldCheck } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -83,13 +83,22 @@ export default function Setup() {
     }
   };
 
+  // The keys are saved the moment the last step passes, so there is no extra button to find.
+  const hasTriedSave = useRef(false);
+  useEffect(() => {
+    if (!allChecked || savedToGitHub || isSaving || hasTriedSave.current) return;
+    hasTriedSave.current = true;
+    void save();
+    // save reads the latest values; it runs once, when the last step passes.
+  }, [allChecked, savedToGitHub, isSaving]);
+
   return (
     <Screen header={<Header title="Set up your studio" canGoBack={router.canGoBack()} />}>
       <Appear>
         <Text className="text-muted">
           {hasAccounts
-            ? 'Five keys, each checked live, set up once for your account. They are locked with your password, and saved encrypted to your own GitHub so the studio works while your phone is off.'
-            : 'Five keys, each checked live. They stay locked on this phone, and are saved encrypted to your own GitHub so the studio can work while your phone is off.'}
+            ? 'Five short steps, done once for your account. Each one checks itself. Your keys are locked with your password and saved encrypted to your own GitHub, so the studio works while your phone is off.'
+            : 'Five short steps, done once. Each one checks itself. Your keys stay locked on this phone and are saved encrypted to your own GitHub, so the studio works while your phone is off.'}
         </Text>
       </Appear>
       {hasAccounts && !allChecked ? (
@@ -117,7 +126,13 @@ export default function Setup() {
       <View className="gap-3">
         {error ? <Text className="text-sm text-danger">{error}</Text> : null}
         <Button
-          label={savedToGitHub && allChecked ? 'Saved to GitHub' : 'Save keys to GitHub'}
+          label={
+            savedToGitHub && allChecked
+              ? 'Saved to GitHub'
+              : isSaving
+                ? 'Saving to GitHub…'
+                : 'Save keys to GitHub'
+          }
           icon={ShieldCheck}
           onPress={save}
           loading={isSaving}

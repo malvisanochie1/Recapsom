@@ -37,7 +37,8 @@ export function isSetupComplete(state: Pick<SetupState, 'verified' | 'savedToGit
   return state.savedToGitHub && STEPS.every((step) => state.verified[step.id]);
 }
 
-const FIELD_KEYS = STEPS.flatMap((step) => step.fields.map((field) => field.key));
+// Besides the keys: the bot username suggested to this person, kept so it stays the same between visits.
+const FIELD_KEYS = [...STEPS.flatMap((step) => step.fields.map((field) => field.key)), 'botUsername'];
 
 export async function loadValues(): Promise<Record<string, string>> {
   const entries = await Promise.all(

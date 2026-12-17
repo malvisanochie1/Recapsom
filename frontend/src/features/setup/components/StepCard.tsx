@@ -1,8 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, CircleCheck, Copy, ExternalLink, Search } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Check, CircleCheck, Copy, ExternalLink, Send } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, Pressable, View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -12,8 +12,19 @@ import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
 
-import { findStudioRepo, findTelegramChatId, verifyStep, type Values } from '../checks';
+import {
+  findBotUsername,
+  findStudioRepo,
+  findTelegramChatId,
+  newBotUsername,
+  verifyStep,
+  type Values,
+} from '../checks';
 import type { Instruction, Step } from '../steps';
+
+const AUTO_CHECK_DELAY_MS = 900;
+const CHAT_POLL_MS = 3000;
+const CHAT_POLL_LIMIT_MS = 5 * 60 * 1000;
 
 interface Props {
   step: Step;
@@ -24,6 +35,17 @@ interface Props {
   onToggle: () => void;
   onChange: (key: string, value: string) => void;
   onVerified: (isVerified: boolean) => void;
+}
+
+/** Telegram links open the Telegram app; everything else opens in the in-app browser. */
+function open(url: string) {
+  if (url.startsWith('https://t.me/')) void Linking.openURL(url);
+  else void WebBrowser.openBrowserAsync(url);
+}
+
+/** Values the step needs before it can check itself. The storage name is made by the check. */
+function neededFields(step: Step) {
+  return step.fields.filter((field) => field.key !== 'b2Bucket');
 }
 
 export function StepCard({
@@ -38,12 +60,19 @@ export function StepCard({
 }: Props) {
   const [isChecking, setChecking] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [isManual, setManual] = useState(false);
+  const [botName, setBotName] = useState<string | null>(null);
+  const lastTried = useRef('');
 
   const check = async () => {
     setChecking(true);
-    setMessage(null);
+    setMessage(
+      step.id === 'backblaze' && !values.b2Bucket?.trim()
+        ? { text: 'Making your private storage… this takes about a minute.', isError: false }
+        : null,
+    );
     try {
-      setMessage({ text: await verifyStep(step, values), isError: false });
+      setMessage({ text: await verifyStep(step, values, onChange), isError: false });
       onVerified(true);
     } catch (error) {
       setMessage({ text: errorMessage(error), isError: true });
@@ -53,7 +82,21 @@ export function StepCard({
     }
   };
 
-  // The repository is found from the token, so it never has to be typed.
+  // Each step checks itself as soon as everything it needs is filled in, once per set of values.
+  const needed = neededFields(step).map((field) => (values[field.key] ?? '').trim());
+  const signature = needed.join('\n');
+  const isFilled = needed.every(Boolean);
+  useEffect(() => {
+    if (!isOpen || isVerified || isChecking || !isFilled || lastTried.current === signature) return;
+    const timer = setTimeout(() => {
+      lastTried.current = signature;
+      void check();
+    }, AUTO_CHECK_DELAY_MS);
+    return () => clearTimeout(timer);
+    // check reads the latest values; the signature is what decides when to run it.
+  }, [isOpen, isVerified, isChecking, isFilled, signature]);
+
+  // GitHub: the studio is found from the key, so it never has to be typed.
   const token = values.githubToken ?? '';
   const repo = values.githubRepo ?? '';
   useEffect(() => {
@@ -62,9 +105,15 @@ export function StepCard({
     const timer = setTimeout(() => {
       findStudioRepo(token)
         .then((found) => {
-          if (!isCurrent || !found) return;
-          onChange('githubRepo', found);
-          setMessage({ text: `Found your repository ${found}. Now tap Check.`, isError: false });
+          if (!isCurrent) return;
+          if (found) onChange('githubRepo', found);
+          else {
+            setManual(true);
+            setMessage({
+              text: 'The key can’t see your studio yet. Make the key again and pick recapsom-studio under Repository access, or type your studio below.',
+              isError: true,
+            });
+          }
         })
         .catch(() => undefined);
     }, 600);
@@ -74,14 +123,52 @@ export function StepCard({
     };
   }, [step.id, token, repo, onChange]);
 
-  const findChatId = async () => {
-    try {
-      onChange('telegramChatId', await findTelegramChatId(values.telegramToken ?? ''));
-      setMessage({ text: 'Found it. Now tap Check.', isError: false });
-    } catch (error) {
-      setMessage({ text: errorMessage(error), isError: true });
-    }
-  };
+  // Telegram: a free bot username is made once and kept, so the person only copies it.
+  const suggested = values.botUsername ?? '';
+  useEffect(() => {
+    if (step.id === 'telegram' && !suggested) onChange('botUsername', newBotUsername());
+  }, [step.id, suggested, onChange]);
+
+  // Telegram: once the token is in, the bot is found and its chat is picked up when Start is pressed.
+  const botToken = values.telegramToken ?? '';
+  const chatId = values.telegramChatId ?? '';
+  useEffect(() => {
+    if (step.id !== 'telegram' || !botToken.trim()) return;
+    let isCurrent = true;
+    findBotUsername(botToken)
+      .then((name) => isCurrent && setBotName(name))
+      .catch(
+        () =>
+          isCurrent &&
+          setMessage({
+            text: 'Telegram did not accept this token. Copy it again from BotFather.',
+            isError: true,
+          }),
+      );
+    return () => {
+      isCurrent = false;
+    };
+  }, [step.id, botToken]);
+  useEffect(() => {
+    if (step.id !== 'telegram' || !botName || chatId.trim() || !isOpen) return;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - started > CHAT_POLL_LIMIT_MS) return clearInterval(timer);
+      findTelegramChatId(botToken)
+        .then((found) => {
+          clearInterval(timer);
+          onChange('telegramChatId', found);
+        })
+        .catch(() => undefined);
+    }, CHAT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [step.id, botName, botToken, chatId, isOpen, onChange]);
+
+  const lines = step.instructions.map((line) =>
+    typeof line !== 'string' && 'copy' in line
+      ? { ...line, copy: line.copy.replace('{botUsername}', suggested || 'recapsom_studio_bot') }
+      : line,
+  );
 
   return (
     <Card className={cn('gap-4', isVerified && 'border-success/40')}>
@@ -106,46 +193,64 @@ export function StepCard({
 
       {isOpen ? (
         <View className="gap-4">
-          <View className="gap-2">
-            {step.instructions.map((line, index) => (
+          <View className="gap-3">
+            {lines.map((line, index) => (
               <GuideLine key={typeof line === 'string' ? line : line.text} line={line} number={index + 1} />
             ))}
           </View>
-          <Button
-            label={step.linkLabel}
-            variant="secondary"
-            icon={ExternalLink}
-            onPress={() => void WebBrowser.openBrowserAsync(step.link)}
-          />
-          {step.fields.map((field) => (
-            <Input
-              key={field.key}
-              label={field.label}
-              placeholder={field.placeholder}
-              isSecret={field.isSecret}
-              value={values[field.key] ?? ''}
-              onChangeText={(text) => {
-                onChange(field.key, text);
-                if (isVerified) onVerified(false);
-              }}
-            />
-          ))}
-          {step.id === 'telegram' ? (
-            <Button label="Find my chat ID" variant="ghost" icon={Search} onPress={findChatId} />
+          {step.fields.map((field) => {
+            const value = values[field.key] ?? '';
+            if (field.isAutomatic && !(isManual && field.key === 'githubRepo')) {
+              return value ? (
+                <Text key={field.key} variant="muted" className="text-sm">
+                  {field.label}: {value}
+                </Text>
+              ) : null;
+            }
+            return (
+              <Input
+                key={field.key}
+                label={field.label}
+                placeholder={field.placeholder}
+                isSecret={field.isSecret}
+                value={value}
+                onChangeText={(text) => {
+                  onChange(field.key, text);
+                  if (isVerified) onVerified(false);
+                }}
+              />
+            );
+          })}
+          {step.id === 'telegram' && botName && !chatId.trim() ? (
+            <View className="gap-1.5">
+              <Button
+                label={`Open my bot (@${botName})`}
+                variant="secondary"
+                icon={Send}
+                onPress={() => open(`https://t.me/${botName}?start=recapsom`)}
+              />
+              <Text variant="muted" className="text-sm">
+                Press Start in Telegram, then come back here. It fills in by itself.
+              </Text>
+            </View>
           ) : null}
           {message ? (
             <Text className={cn('text-sm', message.isError ? 'text-danger' : 'text-success')}>
               {message.text}
             </Text>
           ) : null}
-          <Button label={isVerified ? 'Checked' : 'Check'} onPress={check} loading={isChecking} />
+          {isChecking ? (
+            <Button label="Checking…" loading onPress={() => undefined} />
+          ) : message?.isError && isFilled ? (
+            <Button label="Try again" onPress={check} />
+          ) : null}
         </View>
       ) : null}
     </Card>
   );
 }
 
-/** One guide line; a value to type comes with a Copy button so it is pasted exactly. */
+/** One guide line: plain text, a value to paste with a Copy button, or a button that opens a filled-in page. */
 function GuideLine({ line, number }: { line: Instruction; number: number }) {
   const [isCopied, setCopied] = useState(false);
   if (typeof line === 'string') {
@@ -153,6 +258,21 @@ function GuideLine({ line, number }: { line: Instruction; number: number }) {
       <Text variant="muted" className="text-text/80">
         {number}. {line}
       </Text>
+    );
+  }
+  if ('link' in line) {
+    return (
+      <View className="gap-1.5">
+        <Text variant="muted" className="text-text/80">
+          {number}. {line.text}
+        </Text>
+        <Button
+          label={line.linkLabel}
+          variant="secondary"
+          icon={ExternalLink}
+          onPress={() => open(line.link)}
+        />
+      </View>
     );
   }
   const copy = async () => {

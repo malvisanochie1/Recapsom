@@ -154,3 +154,29 @@ export async function startStudioWorkflow(token: string, repo: Repo, file: strin
 export function startSuggestions(token: string, repo: Repo): Promise<void> {
   return startStudioWorkflow(token, repo, SUGGEST_WORKFLOW_FILE);
 }
+
+/**
+ * Starts a one-off studio workflow and waits for it to finish (a few minutes at most).
+ * Missing studio files are added first. Throws when the run fails.
+ */
+export async function runStudioWorkflow(token: string, repo: Repo, file: string): Promise<void> {
+  const since = Date.now() - 5000;
+  await startStudioWorkflow(token, repo, file);
+  const runsUrl = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/runs?per_page=3&event=workflow_dispatch`;
+  const deadline = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    const { workflow_runs: runs } = await requestJson<{
+      workflow_runs: { status: string; conclusion: string | null; created_at: string }[];
+    }>(SERVICE, runsUrl, { headers: headers(token) });
+    const run = runs.find((item) => Date.parse(item.created_at) >= since);
+    if (!run || run.status !== 'completed') continue;
+    if (run.conclusion === 'success') return;
+    throw new ServiceError(
+      SERVICE,
+      500,
+      'The studio could not finish this step. Check the keys and try again.',
+    );
+  }
+  throw new ServiceError(SERVICE, 504, 'GitHub is slow right now. Try again in a minute.');
+}

@@ -6,46 +6,72 @@ export interface Field {
   isSecret: boolean;
   /** Repository secret name, or null for values only the app uses. */
   secretName: string | null;
+  /** Filled in by the app itself, so it is not shown. */
+  isAutomatic?: boolean;
 }
 
-/** One line of a guide. When `copy` is set, the line shows a Copy button for exactly that value. */
-export type Instruction = string | { text: string; copy: string };
+/**
+ * One line of a guide. When `copy` is set, the line shows a Copy button for exactly that value;
+ * `{botUsername}` in it is replaced by a free bot username made for this person.
+ * When `link` is set, the line shows a button that opens it, already filled in where the site allows.
+ */
+export type Instruction =
+  string | { text: string; copy: string } | { text: string; link: string; linkLabel: string };
 
 export interface Step {
   id: 'github' | 'groq' | 'gemini' | 'backblaze' | 'telegram';
   title: string;
   purpose: string;
-  link: string;
-  linkLabel: string;
   instructions: Instruction[];
   fields: Field[];
 }
+
+// GitHub has no free Actions minutes limit for public repositories, so the studio is public; every key
+// lives in encrypted secrets and the videos stay in private storage.
+const NEW_REPOSITORY =
+  'https://github.com/new?name=recapsom-studio&visibility=public' +
+  '&description=My+Recapsom+studio+(keys+are+stored+encrypted)';
+
+// Everything GitHub lets a link fill in is filled in: name, description, a one-year expiry and every
+// permission. GitHub does not let a link choose the repository, so that one tap stays.
+const NEW_TOKEN =
+  'https://github.com/settings/personal-access-tokens/new?name=recapsom-app' +
+  '&description=Lets+the+Recapsom+app+start+recaps+and+save+your+keys' +
+  '&expires_in=366&actions=write&secrets=write&contents=write&workflows=write';
 
 export const STEPS: Step[] = [
   {
     id: 'github',
     title: 'GitHub',
     purpose: 'Runs the heavy work and keeps your keys encrypted.',
-    // Everything GitHub lets a link fill in is filled in: name, description, a one-year expiry and every
-    // permission. GitHub does not let a link choose the repository, so that one tap stays.
-    link:
-      'https://github.com/settings/personal-access-tokens/new?name=recapsom-app' +
-      '&description=Lets+the+Recapsom+app+start+recaps+and+save+your+keys' +
-      '&expires_in=366&actions=write&secrets=write&contents=write&workflows=write',
-    linkLabel: 'Make a GitHub token (filled in for you)',
     instructions: [
-      'Tap the button below. The name, expiry and permissions are already filled in.',
-      'Under Repository access, tap Only select repositories and choose your Recapsom repository (GitHub does not let a link pick it).',
-      'Tap Generate token, copy it, and paste it below. Your repository fills in by itself.',
+      {
+        text: 'Make your studio. Everything is filled in: just tap Create repository.',
+        link: NEW_REPOSITORY,
+        linkLabel: 'Create my studio (filled in)',
+      },
+      {
+        text: 'Make a key for it. Everything is filled in except one choice: under Repository access, tap Only select repositories and pick recapsom-studio. Then tap Generate token and copy it.',
+        link: NEW_TOKEN,
+        linkLabel: 'Make my GitHub key (filled in)',
+      },
+      'Paste it below. The app finds your studio and checks it by itself.',
     ],
     fields: [
-      { key: 'githubToken', label: 'Token', placeholder: 'github_pat_…', isSecret: true, secretName: null },
+      {
+        key: 'githubToken',
+        label: 'GitHub key',
+        placeholder: 'github_pat_…',
+        isSecret: true,
+        secretName: null,
+      },
       {
         key: 'githubRepo',
-        label: 'Repository',
-        placeholder: 'your-name/Recapsom',
+        label: 'Studio',
+        placeholder: 'your-name/recapsom-studio',
         isSecret: false,
         secretName: null,
+        isAutomatic: true,
       },
     ],
   },
@@ -53,31 +79,35 @@ export const STEPS: Step[] = [
     id: 'groq',
     title: 'Groq',
     purpose: 'Listens to the dialogue.',
-    link: 'https://console.groq.com/keys',
-    linkLabel: 'Open Groq keys',
     instructions: [
-      'Tap Create API Key.',
+      {
+        text: 'Open Groq and tap Create API Key.',
+        link: 'https://console.groq.com/keys',
+        linkLabel: 'Open Groq keys',
+      },
       { text: 'For the name, paste:', copy: 'recapsom' },
-      'Tap Submit, copy the key it shows (it starts with gsk_), and paste it below.',
+      'Tap Submit, copy the key and paste it below. It is checked by itself.',
     ],
     fields: [
-      { key: 'groqKey', label: 'API key', placeholder: 'gsk_…', isSecret: true, secretName: 'GROQ_API_KEY' },
+      { key: 'groqKey', label: 'Groq key', placeholder: 'gsk_…', isSecret: true, secretName: 'GROQ_API_KEY' },
     ],
   },
   {
     id: 'gemini',
     title: 'Gemini',
     purpose: 'Watches every shot and writes the recaps.',
-    link: 'https://aistudio.google.com/apikey',
-    linkLabel: 'Open Gemini keys',
     instructions: [
-      'Tap Create API key. If it asks for a project, pick the suggested one.',
-      'Copy the key it shows (it starts with AIza) and paste it below.',
+      {
+        text: 'Tap Create API key (if it asks for a project, pick the one it suggests) and copy the key.',
+        link: 'https://aistudio.google.com/apikey',
+        linkLabel: 'Open Gemini keys',
+      },
+      'Paste it below. It is checked by itself.',
     ],
     fields: [
       {
         key: 'geminiKey',
-        label: 'API key',
+        label: 'Gemini key',
         placeholder: 'AIza…',
         isSecret: true,
         secretName: 'GEMINI_API_KEY',
@@ -88,27 +118,17 @@ export const STEPS: Step[] = [
     id: 'backblaze',
     title: 'Backblaze',
     purpose: 'Stores movies and finished videos privately.',
-    link: 'https://secure.backblaze.com/b2_buckets.htm',
-    linkLabel: 'Open Backblaze buckets',
     instructions: [
-      'Tap Create a Bucket. Keep Files in Bucket on Private.',
       {
-        text: 'For the bucket name, paste (if it is taken, add your name at the end):',
-        copy: 'recapsom-videos',
+        text: 'Open Backblaze and tap Add a New Application Key.',
+        link: 'https://secure.backblaze.com/app_keys.htm',
+        linkLabel: 'Open Backblaze keys',
       },
-      'Then open Application Keys (left menu) and tap Add a New Application Key.',
-      { text: 'For the key name, paste:', copy: 'recapsom' },
-      'Allow access to: your recapsom-videos bucket. Type of access: Read and Write. Tap Create New Key.',
-      'Paste the bucket name, keyID and applicationKey below (the applicationKey is shown only once).',
+      { text: 'For the name, paste:', copy: 'recapsom' },
+      'Leave everything else as it is and tap Create New Key. Copy the keyID and the applicationKey (it is shown only once).',
+      'Paste both below. The app makes your private storage by itself (about a minute).',
     ],
     fields: [
-      {
-        key: 'b2Bucket',
-        label: 'Bucket name',
-        placeholder: 'recapsom-videos',
-        isSecret: false,
-        secretName: 'B2_BUCKET_NAME',
-      },
       { key: 'b2KeyId', label: 'keyID', placeholder: '00…', isSecret: false, secretName: 'B2_KEY_ID' },
       {
         key: 'b2AppKey',
@@ -117,20 +137,26 @@ export const STEPS: Step[] = [
         isSecret: true,
         secretName: 'B2_APP_KEY',
       },
+      {
+        key: 'b2Bucket',
+        label: 'Storage',
+        placeholder: 'recapsom-…',
+        isSecret: false,
+        secretName: 'B2_BUCKET_NAME',
+        isAutomatic: true,
+      },
     ],
   },
   {
     id: 'telegram',
     title: 'Telegram',
-    purpose: 'Sends you each finished link.',
-    link: 'https://t.me/BotFather',
-    linkLabel: 'Open BotFather',
+    purpose: 'Sends you each finished video.',
     instructions: [
-      { text: 'Send BotFather this message:', copy: '/newbot' },
+      { text: 'Open BotFather in Telegram.', link: 'https://t.me/BotFather', linkLabel: 'Open BotFather' },
+      { text: 'Send it:', copy: '/newbot' },
       { text: 'When it asks for a name, send:', copy: 'Recapsom' },
-      'When it asks for a username, send any name ending in bot, for example recapsom_yourname_bot.',
-      'Copy the token it sends you and paste it below.',
-      'Open your new bot, tap Start, then tap Find my chat ID below.',
+      { text: 'When it asks for a username, send:', copy: '{botUsername}' },
+      'Copy the token BotFather sends back and paste it below. Everything else fills in by itself.',
     ],
     fields: [
       {
@@ -146,6 +172,7 @@ export const STEPS: Step[] = [
         placeholder: '123456789',
         isSecret: false,
         secretName: 'TELEGRAM_CHAT_ID',
+        isAutomatic: true,
       },
     ],
   },

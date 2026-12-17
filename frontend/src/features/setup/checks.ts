@@ -5,8 +5,11 @@ import {
   getLogin,
   hasStudioWorkflow,
   installStudioWorkflow,
+  runStudioWorkflow,
+  saveSecrets,
   type Repo,
 } from '@/features/github/github.api';
+import { PREPARE_STORAGE_WORKFLOW_FILE } from '@/features/github/studio-workflow';
 import { signIn } from '@/features/storage/b2.api';
 import { requestJson, ServiceError } from '@/lib/http';
 
@@ -28,8 +31,56 @@ function need(values: Values, key: string, label: string): string {
   return value;
 }
 
-/** Live check for one step. Resolves with a short confirmation, or throws a plain-words error. */
-export async function verifyStep(step: Step, values: Values): Promise<string> {
+function randomWord(length: number): string {
+  const letters = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => letters[byte % letters.length]).join('');
+}
+
+/** A Telegram bot username that is almost certainly free, so nobody has to invent one. */
+export function newBotUsername(): string {
+  return `recapsom_${randomWord(6)}_bot`;
+}
+
+/** Backblaze bucket names are shared by everyone, so the name carries the person's name and a random tail. */
+function newBucketName(login: string): string {
+  const name = login
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 30);
+  return `recapsom-${name || 'studio'}-${randomWord(6)}`;
+}
+
+/**
+ * Makes the private storage with the studio's own one-off job: the bucket, its web access and
+ * a rule that keeps only the latest copy of each file. Browsers can't create buckets themselves.
+ */
+async function prepareStorage(values: Values, keyId: string, appKey: string): Promise<string> {
+  const token = values.githubToken?.trim();
+  const repo = parseRepo(values.githubRepo ?? '');
+  if (!token || !repo) throw new Error('Finish the GitHub step first, then come back here.');
+  const bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
+  await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
+  try {
+    await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
+  } catch {
+    throw new Error(
+      'Backblaze did not accept this key for making storage. Make the key again with "All" buckets and Read and Write (the defaults), then paste it.',
+    );
+  }
+  return bucket;
+}
+
+/**
+ * Live check for one step. Resolves with a short confirmation, or throws a plain-words error.
+ * `update` fills in values the app works out by itself, such as the storage name.
+ */
+export async function verifyStep(
+  step: Step,
+  values: Values,
+  update: (key: string, value: string) => void = () => undefined,
+): Promise<string> {
   switch (step.id) {
     case 'github': {
       const token = need(values, 'githubToken', 'token');
@@ -59,11 +110,21 @@ export async function verifyStep(step: Step, values: Values): Promise<string> {
       return 'Gemini accepted the key.';
     }
     case 'backblaze': {
-      const bucket = need(values, 'b2Bucket', 'bucket name');
       const keyId = need(values, 'b2KeyId', 'keyID');
       const appKey = need(values, 'b2AppKey', 'applicationKey');
+      const existing = values.b2Bucket?.trim();
+      if (existing) {
+        // Keys brought over from an earlier setup already have their storage.
+        const isReady = await signIn({ keyId, appKey, bucket: existing }).then(
+          () => true,
+          () => false,
+        );
+        if (isReady) return 'Your private storage is ready.';
+      }
+      const bucket = await prepareStorage(values, keyId, appKey);
+      update('b2Bucket', bucket);
       await signIn({ keyId, appKey, bucket });
-      return `Connected to ${bucket}.`;
+      return 'Your private storage is made and ready.';
     }
     case 'telegram': {
       const token = need(values, 'telegramToken', 'bot token');
@@ -89,7 +150,7 @@ export async function findTelegramChatId(token: string): Promise<string> {
     `https://api.telegram.org/bot${token.trim()}/getUpdates`,
   );
   const chat = [...updates.result].reverse().find((u) => u.message?.chat?.type === 'private')?.message?.chat;
-  if (!chat) throw new ServiceError('Telegram', 404, 'Open your bot in Telegram, tap Start, then try again.');
+  if (!chat) throw new ServiceError('Telegram', 404, 'Open your bot in Telegram and press Start.');
   return String(chat.id);
 }
 
@@ -101,6 +162,16 @@ export async function findStudioRepo(token: string): Promise<string | null> {
     'https://api.github.com/user/repos?affiliation=owner&per_page=100&sort=updated',
     { headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/vnd.github+json' } },
   );
-  const named = repos.find((repo) => repo.name.toLowerCase() === 'recapsom');
+  const named = repos.find((repo) => ['recapsom-studio', 'recapsom'].includes(repo.name.toLowerCase()));
   return named?.full_name ?? (repos.length === 1 ? repos[0].full_name : null);
+}
+
+/** The new bot's username, for the button that opens it. */
+export async function findBotUsername(token: string): Promise<string | null> {
+  if (!/^\d{6,}:[\w-]{30,}$/.test(token.trim())) return null;
+  const me = await requestJson<{ result: { username: string } }>(
+    'Telegram',
+    `https://api.telegram.org/bot${token.trim()}/getMe`,
+  );
+  return me.result.username;
 }
