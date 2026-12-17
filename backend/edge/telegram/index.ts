@@ -503,6 +503,29 @@ async function jobLines(): Promise<string[]> {
   );
 }
 
+/** Starts the most recent unfinished job again; it skips recaps already delivered and reuses saved scripts. */
+async function resumeLatest(): Promise<string> {
+  const jobs = await sql`
+    select job_id, title from public.bot_jobs
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 5`;
+  const auth = await storageAuth();
+  for (const job of jobs) {
+    const status = await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`);
+    if (status?.stage === "done") continue;
+    const isRunning = status && status.stage !== "failed" && Date.now() / 1000 - status.updated < 20 * 60;
+    if (isRunning) return `${job.title} is still running, so there's nothing to resume yet.`;
+    const spec = await readJson<{ recaps: number; minutes: number }>(auth, `jobs/${job.job_id}/job.json`);
+    if (!spec) continue;
+    await dispatch("recap.yml", {
+      job: String(job.job_id),
+      recaps: String(spec.recaps),
+      minutes: String(spec.minutes),
+    });
+    return `Resuming ${job.title}. Recaps already delivered are skipped and saved scripts are reused.`;
+  }
+  return "Nothing to resume: every recent recap finished.";
+}
+
 async function sendStatus(): Promise<void> {
   const lines = await jobLines();
   await say(lines.length ? lines.join("\n\n") : "No recaps started from here yet. Send me a movie to start one.");
@@ -550,7 +573,7 @@ async function remember(turns: Turn[]): Promise<void> {
     on conflict (chat_id) do update set messages = excluded.messages, updated_at = now()`;
 }
 
-const ACTIONS = ["none", "voices", "status", "suggest", "update", "start", "cancel", "help"] as const;
+const ACTIONS = ["none", "voices", "status", "suggest", "update", "start", "cancel", "help", "resume"] as const;
 type Action = (typeof ACTIONS)[number];
 
 interface Plan {
@@ -576,7 +599,8 @@ narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story i
 
 You can do these actions: "voices" sends the 8 voice samples as audio; "status" (you already see live status \
 below, so just answer); "suggest" asks for recent movie picks; "update" changes the setup being prepared \
-(use settings); "start" starts the prepared recap; "cancel" drops the setup; "help" explains how to start; \
+(use settings); "start" starts the prepared recap; "resume" continues the latest recap that stopped or failed \
+(finished recaps are kept, only the rest is redone); "cancel" drops the setup; "help" explains how to start; \
 "none" just replies.
 
 Rules: reply in plain, warm, short sentences (at most 4), no markdown. Never invent progress, numbers or \
@@ -638,6 +662,9 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
     case "suggest":
       await dispatch("suggest-movies.yml", {});
       break;
+    case "resume":
+      await say(await resumeLatest());
+      return;
     case "cancel":
       await clearDraft();
       return;
@@ -668,7 +695,8 @@ const HELP = [
   "I'll ask with buttons for anything you leave out, then start it.",
   "",
   "For a free public-domain film, send: public domain: Night of the Living Dead",
-  "/status – how your recaps are doing · /voices – hear the voices",
+  "/status – how your recaps are doing · /resume – continue one that stopped",
+  "/voices – hear the voices",
   "/suggest – movie ideas · /cancel – drop the current setup",
 ].join("\n");
 
@@ -682,6 +710,7 @@ async function onMessage(message: Message): Promise<void> {
     return say("Dropped. Send a movie whenever you're ready.");
   }
   if (/^\/status\b/i.test(text)) return sendStatus();
+  if (/^\/resume\b/i.test(text)) return say(await resumeLatest());
   if (/^\/voices\b/i.test(text)) return sendVoiceSamples();
   if (/^\/suggest\b/i.test(text)) {
     await dispatch("suggest-movies.yml", {});

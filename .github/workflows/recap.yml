@@ -68,9 +68,16 @@ jobs:
           rm -rf .engine
           cd backend && npm ci --silent
 
+      - name: Keep the sound effects between jobs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/recapsom-sounds
+          key: recapsom-sounds-v1
+
       - name: Make recaps
         working-directory: backend
         env:
+          RECAPSOM_SOUNDS_CACHE: ~/.cache/recapsom-sounds
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
