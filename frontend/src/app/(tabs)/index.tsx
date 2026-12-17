@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/Text';
 import { JobCard } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import { SuggestCard } from '@/features/picks/components/SuggestCard';
+import { CreditCard } from '@/features/usage/components/CreditCard';
 
 const FIRST_SCREENFUL = 6;
 
@@ -33,6 +34,10 @@ export default function Studio() {
           </Text>
           <Button label="New recap" icon={Plus} onPress={() => router.push('/new')} />
         </Card>
+      </Appear>
+
+      <Appear step={2}>
+        <CreditCard />
       </Appear>
 
       <Appear step={2}>

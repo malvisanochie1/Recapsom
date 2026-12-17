@@ -700,6 +700,69 @@ async function storageLine(): Promise<string> {
   );
 }
 
+// Same rules as the app's credits (frontend/src/features/usage/credits.ts), so both always agree.
+const GUESSED_LIMITS: Record<string, number> = { flash: 20, "flash-lite": 500 };
+const GUESSED_PER_RECAP: Record<string, number> = {
+  flash: 6,
+  "flash-lite": 20,
+};
+const GUESSED_RECAP_BYTES = 0.8e9;
+const STORAGE_ROOM = 10e9 * 0.95;
+
+interface CreditMeter {
+  day?: string;
+  used?: Record<string, number>;
+  limits?: Record<string, number>;
+  perRecap?: Record<string, number>;
+  recapBytes?: number;
+  recapsToday?: number;
+}
+
+function pacificDay(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+  }).format(now);
+}
+
+/** How many more recaps fit today: whichever free allowance or storage runs out first decides. */
+async function creditsLine(): Promise<string> {
+  const auth = await storageAuth();
+  const [meter, usage] = await Promise.all([
+    readJson<CreditMeter>(auth, "usage/meter.json").catch(() => null),
+    readJson<{ used: number }>(auth, "storage/usage.json").catch(() => null),
+  ]);
+  const now = new Date();
+  const isToday = meter?.day === pacificDay(now);
+  const used = isToday ? (meter?.used ?? {}) : {};
+  const made = isToday ? (meter?.recapsToday ?? 0) : 0;
+  const perRecap = Object.keys(meter?.perRecap ?? {}).length
+    ? meter!.perRecap!
+    : GUESSED_PER_RECAP;
+  const limits = { ...GUESSED_LIMITS, ...(meter?.limits ?? {}) };
+  const allowance = Math.min(
+    ...Object.entries(perRecap)
+      .filter(([, need]) => need > 0)
+      .map(([family, need]) =>
+        Math.floor(((limits[family] ?? Infinity) - (used[family] ?? 0)) / need),
+      ),
+  );
+  const storage = Math.floor(
+    (STORAGE_ROOM - (usage?.used ?? 0)) /
+      (meter?.recapBytes || GUESSED_RECAP_BYTES),
+  );
+  const left = Math.max(0, Math.min(allowance, storage));
+  const percent = made + left ? Math.round((made / (made + left)) * 100) : 100;
+  const headline =
+    left === 0
+      ? "No more recaps today"
+      : `${left} more ${left === 1 ? "recap" : "recaps"} today`;
+  const why =
+    storage < allowance
+      ? "Storage runs out first: say “free up storage” to make room."
+      : "It fills up again at 9 am (8 am in summer). Counted as 10-minute recaps; longer ones use more.";
+  return `📊 ${headline} · ${percent}% of today used (${made} made).\n${why}`;
+}
+
 async function freeUpStorage(): Promise<string> {
   await dispatch("free-storage.yml", {});
   return "Clearing finished videos from storage now (your copies here in Telegram stay). I'll report when it's done, in a few minutes.";
@@ -707,7 +770,12 @@ async function freeUpStorage(): Promise<string> {
 
 async function sendStatus(): Promise<void> {
   const lines = await jobLines();
-  const space = await storageLine().catch(() => "");
+  const space = [
+    await storageLine().catch(() => ""),
+    await creditsLine().catch(() => ""),
+  ]
+    .filter(Boolean)
+    .join("\n");
   await say(
     [
       lines.length
@@ -849,9 +917,11 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
   if (!GROQ_KEY) return null;
   const lines = await jobLines().catch(() => []);
   const space = await storageLine().catch(() => "Storage use unknown.");
+  const credits = await creditsLine().catch(() => "Credits not measured yet.");
   const state = [
     `Now: ${new Date().toUTCString()}`,
     space,
+    `Credits (how many more recaps fit today; give exactly this when asked how many he can make): ${credits}`,
     `Recaps started from this chat:\n${lines.length ? lines.join("\n") : "none yet"}`,
     `Setup being prepared: ${draft.source ? summary(draft) : "none"}`,
     draft.source
@@ -950,7 +1020,7 @@ const HELP = [
   "",
   "For a free public-domain film, send: public domain: Night of the Living Dead",
   "/status – how your recaps are doing · /resume – continue one that stopped",
-  "/voices – hear the voices · /storage – how full storage is · /freeup – free up storage",
+  "/voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
   "/suggest – movie ideas · /cancel – drop the current setup",
 ].join("\n");
 
@@ -966,6 +1036,7 @@ async function onMessage(message: Message): Promise<void> {
   if (/^\/status\b/i.test(text)) return sendStatus();
   if (/^\/resume\b/i.test(text)) return say(await resumeLatest());
   if (/^\/storage\b/i.test(text)) return say(await storageLine());
+  if (/^\/credits\b/i.test(text)) return say(await creditsLine());
   if (/^\/freeup\b/i.test(text)) return say(await freeUpStorage());
   if (/^\/voices\b/i.test(text)) {
     const waiting = await loadDraft();
