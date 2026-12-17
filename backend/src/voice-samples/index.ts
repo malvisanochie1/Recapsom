@@ -30,9 +30,14 @@ const VOICES: Record<string, string> = {
 const REFERENCE = "andrew";
 const REFERENCE_SPEED = 1.4;
 
-/** Uses the same edge-tts tool the studio voices recaps with, so samples sound exactly like recaps. */
+const ATTEMPTS = 5;
+
+/**
+ * Uses the same edge-tts tool the studio voices recaps with, so samples sound exactly like recaps.
+ * The voice service drops connections now and then, so each sample is tried a few times.
+ */
 function record(voice: string, out: string, rate = "+0%"): void {
-  execFileSync("edge-tts", [
+  const args = [
     "--voice",
     voice,
     `--rate=${rate}`,
@@ -41,7 +46,16 @@ function record(voice: string, out: string, rate = "+0%"): void {
     SAMPLE,
     "--write-media",
     out,
-  ]);
+  ];
+  for (let attempt = 1; ; attempt++) {
+    try {
+      execFileSync("edge-tts", args, { stdio: "ignore" });
+      return;
+    } catch (error) {
+      if (attempt === ATTEMPTS) throw error;
+      execFileSync("sleep", [String(attempt * 15)]);
+    }
+  }
 }
 
 function seconds(file: string): number {
