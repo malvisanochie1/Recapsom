@@ -35,10 +35,8 @@ function record(voice: string, out: string, rate = "+0%"): void {
   execFileSync("edge-tts", [
     "--voice",
     voice,
-    "--rate",
-    rate,
-    "--pitch",
-    "-2Hz",
+    `--rate=${rate}`,
+    "--pitch=-2Hz",
     "--text",
     SAMPLE,
     "--write-media",
