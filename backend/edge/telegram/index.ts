@@ -768,6 +768,49 @@ interface TrendingMovie {
   year?: number | null;
   reason: string;
   url: string;
+  sources?: { url: string; channel: string; views: number }[];
+}
+
+const YOUTUBE_WATCH = /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{6,20}$/;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function views(value: number): string {
+  for (const [size, unit] of [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ] as const) {
+    if (value >= size)
+      return `${(value / size).toFixed(1).replace(/\.0$/, "")}${unit}`;
+  }
+  return String(value);
+}
+
+/** One movie: its title linked to YouTube, why it's trending, and each upload with its own link and views. */
+function trendingEntry(movie: TrendingMovie, rank: number): string {
+  const title =
+    escapeHtml(String(movie.title).slice(0, 80)) +
+    (movie.year ? ` (${movie.year})` : "");
+  const uploads = (movie.sources ?? [])
+    .filter((upload) => YOUTUBE_WATCH.test(upload.url ?? ""))
+    .slice(0, 3)
+    .map(
+      (upload) =>
+        `   ▶️ <a href="${upload.url}">${escapeHtml(String(upload.channel || "YouTube").slice(0, 40))}</a> · ${views(Number(upload.views) || 0)} views`,
+    );
+  return [
+    `${rank}. <b><a href="${movie.url}">${title}</a></b>`,
+    `   ${escapeHtml(String(movie.reason).slice(0, 90))}`,
+    ...(uploads.length
+      ? uploads
+      : [`   ▶️ <a href="${movie.url}">Watch on YouTube</a>`]),
+  ].join("\n");
 }
 
 const REGION_NAMES: Record<string, string> = {
@@ -783,7 +826,7 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
     lists: Record<string, Record<string, TrendingMovie[]>>;
   }>(await storageAuth(), "trending/results.json").catch(() => null);
   const movies = (results?.lists?.[span]?.[region] ?? []).filter((m) =>
-    /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{6,20}$/.test(m.url ?? ""),
+    YOUTUBE_WATCH.test(m.url ?? ""),
   );
   if (!movies.length) {
     await say(
@@ -794,17 +837,15 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
   const days = span === "7d" ? 7 : 3;
   const lines = movies
     .slice(0, 5)
-    .map(
-      (m, i) =>
-        `${i + 1}. ${String(m.title).slice(0, 80)}${m.year ? ` (${m.year})` : ""}\n   ${String(m.reason).slice(0, 90)}\n   ${m.url}`,
-    );
+    .map((movie, index) => trendingEntry(movie, index + 1));
   const other = (s: string, r: string, text: string) => ({
     text,
     callback_data: `trend:${s}:${r}`,
   });
   await telegram("sendMessage", {
     chat_id: OWNER_CHAT_ID,
-    text: `🔥 Trending now in ${REGION_NAMES[region]}, last ${days} days\n\n${lines.join("\n\n")}\n\nTo recap one, send me the movie file with its title.`,
+    text: `🔥 Trending now in ${REGION_NAMES[region]}, last ${days} days\n\n${lines.join("\n\n")}\n\nTap a link to check its views on YouTube. To recap one, send me the movie file with its title.`,
+    parse_mode: "HTML",
     disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [
