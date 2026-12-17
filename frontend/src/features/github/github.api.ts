@@ -129,11 +129,11 @@ export async function startRerender(
 }
 
 /**
- * Asks the studio for recent movie picks; they arrive in Telegram. A studio set up before this
- * button existed gets the missing workflow added first.
+ * Starts one of the studio's on-request workflows. A studio set up before that workflow existed
+ * gets the missing files added first.
  */
-export async function startSuggestions(token: string, repo: Repo): Promise<void> {
-  const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${SUGGEST_WORKFLOW_FILE}/dispatches`;
+export async function startStudioWorkflow(token: string, repo: Repo, file: string): Promise<void> {
+  const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/dispatches`;
   const dispatch = () =>
     requestJson(SERVICE, url, {
       method: 'POST',
@@ -148,4 +148,9 @@ export async function startSuggestions(token: string, repo: Repo): Promise<void>
     await new Promise((resolve) => setTimeout(resolve, 3000));
     await dispatch();
   }
+}
+
+/** Asks the studio for recent movie picks; they arrive in Telegram. */
+export function startSuggestions(token: string, repo: Repo): Promise<void> {
+  return startStudioWorkflow(token, repo, SUGGEST_WORKFLOW_FILE);
 }

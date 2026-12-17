@@ -1,3 +1,5 @@
+import { hasAccounts } from '@/features/account/config';
+import { supabase } from '@/features/account/supabase';
 import { startRecapJob } from '@/features/github/github.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
@@ -50,6 +52,29 @@ export async function createJob(input: {
   return id;
 }
 
+/** The account database first (free to read); storage as the fallback for older jobs and friends' studios. */
 export async function fetchStatus(id: string): Promise<JobStatus | null> {
+  if (hasAccounts) {
+    const { data } = await supabase().from('job_status').select('status').eq('job_id', id).maybeSingle();
+    if (data?.status) return data.status as JobStatus;
+  }
   return readJson<JobStatus>(await storage(), `jobs/${id}/status.json`);
+}
+
+/**
+ * Starts a stopped job again. It picks up where it stopped: recaps already delivered are skipped
+ * and scripts already written are reused.
+ */
+export async function resumeJob(id: string): Promise<void> {
+  const session = await storage();
+  const job = await readJson<{ recaps: number; minutes: number }>(session, `jobs/${id}/job.json`);
+  if (!job) throw new Error('This job’s settings are missing, so it cannot be resumed. Start a new recap.');
+  const values = await loadValues();
+  const repo = parseRepo(values.githubRepo);
+  if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
+  await writeJson(session, `jobs/${id}/status.json`, {
+    stage: 'queued',
+    updated: Math.floor(Date.now() / 1000),
+  });
+  await startRecapJob(values.githubToken, repo, { job: id, recaps: job.recaps, minutes: job.minutes });
 }

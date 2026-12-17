@@ -12,6 +12,7 @@ import { Text } from '@/components/ui/Text';
 import { currentEmail, logOut } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
+import { StorageCard } from '@/features/storage/components/StorageCard';
 import { palette } from '@/theme';
 
 export default function Settings() {
@@ -55,6 +56,10 @@ export default function Settings() {
           <Text variant="display">Settings</Text>
         </View>
       </Appear>
+      <Appear step={1}>
+        <StorageCard />
+      </Appear>
+
       <Appear step={1}>
         <Card className="gap-4">
           <View className="flex-row items-center gap-3">

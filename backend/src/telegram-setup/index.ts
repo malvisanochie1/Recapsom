@@ -78,6 +78,8 @@ async function main(): Promise<void> {
         { command: "status", description: "How your recaps are doing" },
         { command: "resume", description: "Continue a recap that stopped" },
         { command: "voices", description: "Hear the narration voices" },
+        { command: "storage", description: "How full storage is" },
+        { command: "freeup", description: "Free up storage" },
         { command: "suggest", description: "Movie ideas" },
         { command: "cancel", description: "Drop the current setup" },
       ],

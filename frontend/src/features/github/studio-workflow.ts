@@ -115,8 +115,16 @@ ${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join(
 
 export const SUGGEST_WORKFLOW_FILE = 'suggest-movies.yml';
 
+const FREE_STORAGE_WORKFLOW = SUGGEST_WORKFLOW.replace('name: Suggest movies', 'name: Free up storage')
+  .replace('  suggest:', '  free:')
+  .replace('- name: Send picks', '- name: Delete finished videos and leftovers')
+  .replace('recapsom-engine:latest suggest', 'recapsom-engine:latest free-storage');
+
+export const FREE_STORAGE_WORKFLOW_FILE = 'free-storage.yml';
+
 export const STUDIO_WORKFLOWS = [
   { path: '.github/workflows/recap.yml', content: RECAP_WORKFLOW },
   { path: '.github/workflows/rerender.yml', content: RERENDER_WORKFLOW },
   { path: `.github/workflows/${SUGGEST_WORKFLOW_FILE}`, content: SUGGEST_WORKFLOW },
+  { path: `.github/workflows/${FREE_STORAGE_WORKFLOW_FILE}`, content: FREE_STORAGE_WORKFLOW },
 ];

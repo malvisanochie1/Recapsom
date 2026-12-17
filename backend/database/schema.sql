@@ -91,3 +91,18 @@ create table if not exists public.bot_history (
 );
 alter table public.bot_history enable row level security;
 revoke all on public.bot_history from anon, authenticated;
+
+-- Live job status, written by the recap jobs with the secret key and read by the app and the bot,
+-- so following a job costs no storage reads. Each person reads only the status of their own jobs.
+create table if not exists public.job_status (
+  job_id text primary key check (job_id ~ '^[A-Za-z0-9:._-]{1,120}$'),
+  status jsonb not null check (pg_column_size(status) < 65536),
+  updated_at timestamptz not null default now()
+);
+alter table public.job_status enable row level security;
+revoke all on public.job_status from anon, authenticated;
+grant select on public.job_status to authenticated;
+drop policy if exists "own job status" on public.job_status;
+create policy "own job status" on public.job_status
+  for select to authenticated
+  using (exists (select 1 from public.jobs j where j.id = job_status.job_id and j.user_id = (select auth.uid())));

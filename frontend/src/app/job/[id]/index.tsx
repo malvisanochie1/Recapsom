@@ -13,7 +13,7 @@ import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
 import { blockMovie } from '@/features/jobs/blocklist';
-import { storage } from '@/features/jobs/jobs.api';
+import { resumeJob, storage } from '@/features/jobs/jobs.api';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import type { RecapResult, Stage } from '@/features/jobs/jobs.types';
@@ -207,9 +207,7 @@ export default function JobScreen() {
         <Card className="gap-5">
           <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
           {stage === 'failed' ? (
-            <Text className="text-danger">
-              {data?.reason ?? 'The job stopped.'} Start it again to resume.
-            </Text>
+            <StoppedJob id={id} reason={data?.reason} onResumed={() => void refetch()} />
           ) : (
             <Progress stage={stage} />
           )}
@@ -227,5 +225,38 @@ export default function JobScreen() {
         </Appear>
       ))}
     </Screen>
+  );
+}
+
+/** Why a job stopped, in plain words, with the way forward: free up storage when that is the cause, then resume. */
+function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; onResumed: () => void }) {
+  const [isBusy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const text = reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : 'The job stopped.';
+  const isStorageFull = /storage is full/i.test(reason ?? '');
+
+  const resume = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await resumeJob(id);
+      onResumed();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View className="gap-3">
+      <Text className="text-danger">{text}</Text>
+      {isStorageFull ? (
+        <Button label="Free up storage" variant="secondary" onPress={() => router.push('/(tabs)/settings')} />
+      ) : null}
+      {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+      <Button label="Resume" onPress={() => void resume()} loading={isBusy} />
+      <Text variant="muted">Recaps already finished are kept; it continues with the rest.</Text>
+    </View>
   );
 }
