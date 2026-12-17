@@ -3,15 +3,12 @@
  * - <folder>/<voice>.mp3: natural speed; the app plays it faster with pitch kept.
  * - <folder>/at-speed/<voice>.mp3: at the voice's starting speed, exactly as a recap sounds.
  * Starting speeds are measured: each voice is brought to the pace of Andrew at 1.4x, and printed.
+ * Needs the edge-tts command (pip install edge-tts).
  * Usage: npm run voice-samples -- <output folder>
  */
 import { execFileSync } from "node:child_process";
-import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
-
-import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 
 const SAMPLE =
   "On their fifth anniversary, his wife disappeared, and the whole country decided he killed her. " +
@@ -33,15 +30,20 @@ const VOICES: Record<string, string> = {
 const REFERENCE = "andrew";
 const REFERENCE_SPEED = 1.4;
 
-async function record(voice: string, out: string, rate = "+0%"): Promise<void> {
-  const tts = new MsEdgeTTS();
-  try {
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(SAMPLE, { pitch: "-2Hz", rate });
-    await pipeline(audioStream, createWriteStream(out));
-  } finally {
-    tts.close();
-  }
+/** Uses the same edge-tts tool the studio voices recaps with, so samples sound exactly like recaps. */
+function record(voice: string, out: string, rate = "+0%"): void {
+  execFileSync("edge-tts", [
+    "--voice",
+    voice,
+    "--rate",
+    rate,
+    "--pitch",
+    "-2Hz",
+    "--text",
+    SAMPLE,
+    "--write-media",
+    out,
+  ]);
 }
 
 function seconds(file: string): number {
@@ -62,7 +64,7 @@ await mkdir(join(folder, "at-speed"), { recursive: true });
 const natural: Record<string, number> = {};
 for (const [name, voice] of Object.entries(VOICES)) {
   const file = join(folder, `${name}.mp3`);
-  await record(voice, file);
+  record(voice, file);
   natural[name] = seconds(file);
 }
 const target = (natural[REFERENCE] ?? 1) / REFERENCE_SPEED;

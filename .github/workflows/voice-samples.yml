@@ -17,10 +17,14 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: backend/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Record samples
         working-directory: backend
         run: |
           npm ci --silent
+          pip install --quiet --disable-pip-version-check edge-tts
           npm run --silent voice-samples -- ../frontend/assets/voices
       - name: Save them to the app
         run: |
