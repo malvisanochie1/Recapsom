@@ -56,9 +56,14 @@ jobs:
           study = Study.from_json(b2.get_json(study_key(spec.movie_id)))
           lesson = Lesson(**b2.get_json(f"jobs/{env['JOB']}/progress.json")["lessons"][0])
           writer = Writer(GeminiClient(env["GEMINI_API_KEY"]), GroqClient(env["GROQ_API_KEY"]))
-          script = writer.write_script(study, lesson, 10, set(), [], 1.5, short=True)
+          script = writer.write_script(study, lesson, 10, set(), [], 1.5)
           narration = [b for b in script.beats if b.kind == "narration"]
           print("beats", len(script.beats), "narration", len(narration), "clips", len(script.beats) - len(narration))
+          parts = [b.part for b in narration]
+          print("parts: hook", parts.count("hook"), "story", parts.count("story"), "lesson", parts.count("lesson"))
+          print("part order", "".join({"hook": "H", "story": "S", "lesson": "L"}[p] for p in parts))
+          story = [b for b in narration if b.part == "story" and b.moment_start is not None]
+          print("story lines that go back in the film", sum(1 for a, c in zip(story, story[1:]) if c.moment_start < a.moment_start))
           timed = [b for b in narration if b.moment_start is not None]
           print("narration beats with a film moment", len(timed))
           spans = [b.moment_end - b.moment_start for b in timed]
