@@ -1,0 +1,64 @@
+name: Prepare a remake
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+      - name: Copy the job
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import json, os, re, secrets, string, time, urllib.request
+          from recapsom.clients.b2 import B2Client
+          b2 = B2Client(os.environ["B2_KEY_ID"].strip(), os.environ["B2_APP_KEY"].strip(), os.environ["B2_BUCKET_NAME"].strip())
+          best = None
+          for name in b2.list_names("jobs/"):
+              if not name.endswith("/job.json"):
+                  continue
+              job = b2.get_json(name) or {}
+              if job.get("from") == "telegram" and str(job.get("title", "")).strip().upper() == "KYLE" and job.get("recaps", 0) >= 2:
+                  if best is None or job.get("created", 0) > best.get("created", 0):
+                      best = job
+          assert best, "original job not found"
+          new_id = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24))
+          best.update(recaps=2, created=int(time.time() * 1000), note="")
+          b2.put_json(f"jobs/{new_id}/job.json", best)
+          b2.put_json(f"jobs/{new_id}/status.json", {"stage": "queued", "updated": int(time.time())})
+          chat = os.environ["CHAT"].strip()
+          assert re.fullmatch(r"-?\d{1,20}", chat)
+          ref = re.match(r"https://([a-z0-9]+)\.supabase\.co", os.environ["SUPABASE_URL"].strip()).group(1)
+          query = f"insert into public.bot_jobs (chat_id, job_id, title) values ('{chat}', '{new_id}', 'KYLE') on conflict do nothing"
+          req = urllib.request.Request(f"https://api.supabase.com/v1/projects/{ref}/database/query", data=json.dumps({"query": query}).encode(),
+              headers={"Authorization": "Bearer " + os.environ["SUPABASE_ACCESS_TOKEN"].strip(), "Content-Type": "application/json"}, method="POST")
+          urllib.request.urlopen(req, timeout=30).read()
+          print(f"NEW_JOB={new_id} MINUTES={int(best['minutes'])} VOICE={best.get('voice')}")
+          PY
