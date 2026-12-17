@@ -46,11 +46,10 @@ jobs:
               job = name.split("/")[1]
               spec = b2.get_json(f"jobs/{job}/job.json") or {}
               draft = b2.get_json(name.replace("project.json", "draft.json")) or {}
-              study = None
-              for s in studies:
-                  data = b2.get_json(s)
-                  if data and abs(data.get("duration", 0)) > 0:
-                      study = Study.from_json(data); break
+              from recapsom.jobs.source import JobSpec
+              movie = JobSpec.from_json(job, spec).movie_id
+              key = max((s for s in studies if s.startswith(f"studies/{movie}/")), default=None)
+              study = Study.from_json(b2.get_json(key))
               shots = {s.index: s for s in study.shots}
               print("---", name.split("/")[2], "shots", len(study.shots), "with notes", len(study.notes), "lines", len(study.lines))
               beats = draft.get("script", {}).get("beats", [])
