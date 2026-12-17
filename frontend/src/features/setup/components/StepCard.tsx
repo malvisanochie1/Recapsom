@@ -1,6 +1,7 @@
+import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
-import { CircleCheck, ExternalLink, Search } from 'lucide-react-native';
-import { useState } from 'react';
+import { Check, CircleCheck, Copy, ExternalLink, Search } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
@@ -11,8 +12,8 @@ import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
 
-import { findTelegramChatId, verifyStep, type Values } from '../checks';
-import type { Step } from '../steps';
+import { findStudioRepo, findTelegramChatId, verifyStep, type Values } from '../checks';
+import type { Instruction, Step } from '../steps';
 
 interface Props {
   step: Step;
@@ -52,6 +53,27 @@ export function StepCard({
     }
   };
 
+  // The repository is found from the token, so it never has to be typed.
+  const token = values.githubToken ?? '';
+  const repo = values.githubRepo ?? '';
+  useEffect(() => {
+    if (step.id !== 'github' || repo.trim() || !token.trim()) return;
+    let isCurrent = true;
+    const timer = setTimeout(() => {
+      findStudioRepo(token)
+        .then((found) => {
+          if (!isCurrent || !found) return;
+          onChange('githubRepo', found);
+          setMessage({ text: `Found your repository ${found}. Now tap Check.`, isError: false });
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
+    };
+  }, [step.id, token, repo, onChange]);
+
   const findChatId = async () => {
     try {
       onChange('telegramChatId', await findTelegramChatId(values.telegramToken ?? ''));
@@ -86,9 +108,7 @@ export function StepCard({
         <View className="gap-4">
           <View className="gap-2">
             {step.instructions.map((line, index) => (
-              <Text key={line} variant="muted" className="text-text/80">
-                {index + 1}. {line}
-              </Text>
+              <GuideLine key={typeof line === 'string' ? line : line.text} line={line} number={index + 1} />
             ))}
           </View>
           <Button
@@ -122,5 +142,41 @@ export function StepCard({
         </View>
       ) : null}
     </Card>
+  );
+}
+
+/** One guide line; a value to type comes with a Copy button so it is pasted exactly. */
+function GuideLine({ line, number }: { line: Instruction; number: number }) {
+  const [isCopied, setCopied] = useState(false);
+  if (typeof line === 'string') {
+    return (
+      <Text variant="muted" className="text-text/80">
+        {number}. {line}
+      </Text>
+    );
+  }
+  const copy = async () => {
+    await Clipboard.setStringAsync(line.copy);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <View className="gap-1.5">
+      <Text variant="muted" className="text-text/80">
+        {number}. {line.text}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Copy ${line.copy}`}
+        onPress={() => void copy()}
+        className="flex-row items-center justify-between rounded-xl border border-line bg-raised px-4 py-2.5"
+      >
+        <Text className="font-body-semibold">{line.copy}</Text>
+        <View className="flex-row items-center gap-1.5">
+          {isCopied ? <Check size={16} color={palette.success} /> : <Copy size={16} color={palette.gold} />}
+          <Text className="text-sm text-gold">{isCopied ? 'Copied' : 'Copy'}</Text>
+        </View>
+      </Pressable>
+    </View>
   );
 }

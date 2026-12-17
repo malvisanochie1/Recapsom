@@ -54,10 +54,10 @@ export default function Setup() {
 
   const onImported = useCallback(() => void reload(true), [reload]);
 
-  const change = (key: string, value: string) => {
+  const change = useCallback((key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
     void saveValue(key, value);
-  };
+  }, []);
 
   const allChecked = STEPS.every((step) => verified[step.id]);
 

@@ -92,3 +92,15 @@ export async function findTelegramChatId(token: string): Promise<string> {
   if (!chat) throw new ServiceError('Telegram', 404, 'Open your bot in Telegram, tap Start, then try again.');
   return String(chat.id);
 }
+
+/** Finds the studio repository a fresh GitHub token can reach, so it never has to be typed. */
+export async function findStudioRepo(token: string): Promise<string | null> {
+  if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token.trim())) return null;
+  const repos = await requestJson<{ full_name: string; name: string }[]>(
+    'GitHub',
+    'https://api.github.com/user/repos?affiliation=owner&per_page=100&sort=updated',
+    { headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/vnd.github+json' } },
+  );
+  const named = repos.find((repo) => repo.name.toLowerCase() === 'recapsom');
+  return named?.full_name ?? (repos.length === 1 ? repos[0].full_name : null);
+}

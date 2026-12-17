@@ -8,13 +8,16 @@ export interface Field {
   secretName: string | null;
 }
 
+/** One line of a guide. When `copy` is set, the line shows a Copy button for exactly that value. */
+export type Instruction = string | { text: string; copy: string };
+
 export interface Step {
   id: 'github' | 'groq' | 'gemini' | 'backblaze' | 'telegram';
   title: string;
   purpose: string;
   link: string;
   linkLabel: string;
-  instructions: string[];
+  instructions: Instruction[];
   fields: Field[];
 }
 
@@ -23,12 +26,17 @@ export const STEPS: Step[] = [
     id: 'github',
     title: 'GitHub',
     purpose: 'Runs the heavy work and keeps your keys encrypted.',
-    link: 'https://github.com/settings/personal-access-tokens/new',
-    linkLabel: 'Make a GitHub token',
+    // Everything GitHub lets a link fill in is filled in: name, description, a one-year expiry and every
+    // permission. GitHub does not let a link choose the repository, so that one tap stays.
+    link:
+      'https://github.com/settings/personal-access-tokens/new?name=recapsom-app' +
+      '&description=Lets+the+Recapsom+app+start+recaps+and+save+your+keys' +
+      '&expires_in=366&actions=write&secrets=write&contents=write&workflows=write',
+    linkLabel: 'Make a GitHub token (filled in for you)',
     instructions: [
-      'Name it recapsom-app. Repository access: Only select repositories, pick your Recapsom repo.',
-      'Permissions: Actions and Secrets Read and write, Contents Read-only. Setting up a new studio? Make Contents and Workflows Read and write too.',
-      'Generate it, copy it, and paste it here with your repository name.',
+      'Tap the button below. The name, expiry and permissions are already filled in.',
+      'Under Repository access, tap Only select repositories and choose your Recapsom repository (GitHub does not let a link pick it).',
+      'Tap Generate token, copy it, and paste it below. Your repository fills in by itself.',
     ],
     fields: [
       { key: 'githubToken', label: 'Token', placeholder: 'github_pat_…', isSecret: true, secretName: null },
@@ -46,8 +54,12 @@ export const STEPS: Step[] = [
     title: 'Groq',
     purpose: 'Listens to the dialogue.',
     link: 'https://console.groq.com/keys',
-    linkLabel: 'Make a Groq key',
-    instructions: ['Tap Create API Key, name it recapsom, then copy it.'],
+    linkLabel: 'Open Groq keys',
+    instructions: [
+      'Tap Create API Key.',
+      { text: 'For the name, paste:', copy: 'recapsom' },
+      'Tap Submit, copy the key it shows (it starts with gsk_), and paste it below.',
+    ],
     fields: [
       { key: 'groqKey', label: 'API key', placeholder: 'gsk_…', isSecret: true, secretName: 'GROQ_API_KEY' },
     ],
@@ -57,8 +69,11 @@ export const STEPS: Step[] = [
     title: 'Gemini',
     purpose: 'Watches every shot and writes the recaps.',
     link: 'https://aistudio.google.com/apikey',
-    linkLabel: 'Make a Gemini key',
-    instructions: ['Tap Create API key, then copy it.'],
+    linkLabel: 'Open Gemini keys',
+    instructions: [
+      'Tap Create API key. If it asks for a project, pick the suggested one.',
+      'Copy the key it shows (it starts with AIza) and paste it below.',
+    ],
     fields: [
       {
         key: 'geminiKey',
@@ -74,11 +89,17 @@ export const STEPS: Step[] = [
     title: 'Backblaze',
     purpose: 'Stores movies and finished videos privately.',
     link: 'https://secure.backblaze.com/b2_buckets.htm',
-    linkLabel: 'Open Backblaze',
+    linkLabel: 'Open Backblaze buckets',
     instructions: [
-      'Create a private bucket (for example recapsom-videos).',
-      'In Application Keys, add a key limited to that bucket with Read and Write.',
-      'Copy the keyID and applicationKey from the same screen.',
+      'Tap Create a Bucket. Keep Files in Bucket on Private.',
+      {
+        text: 'For the bucket name, paste (if it is taken, add your name at the end):',
+        copy: 'recapsom-videos',
+      },
+      'Then open Application Keys (left menu) and tap Add a New Application Key.',
+      { text: 'For the key name, paste:', copy: 'recapsom' },
+      'Allow access to: your recapsom-videos bucket. Type of access: Read and Write. Tap Create New Key.',
+      'Paste the bucket name, keyID and applicationKey below (the applicationKey is shown only once).',
     ],
     fields: [
       {
@@ -105,8 +126,11 @@ export const STEPS: Step[] = [
     link: 'https://t.me/BotFather',
     linkLabel: 'Open BotFather',
     instructions: [
-      'Send /newbot, choose a name and a username ending in "bot", then copy the token.',
-      'Open your new bot and tap Start, then tap Find my chat ID below.',
+      { text: 'Send BotFather this message:', copy: '/newbot' },
+      { text: 'When it asks for a name, send:', copy: 'Recapsom' },
+      'When it asks for a username, send any name ending in bot, for example recapsom_yourname_bot.',
+      'Copy the token it sends you and paste it below.',
+      'Open your new bot, tap Start, then tap Find my chat ID below.',
     ],
     fields: [
       {
