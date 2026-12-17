@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: Job id (or archive:<identifier> for a public-domain test film)
+        description: Job id (again:<job id> makes it again from scratch as a new job; archive:<identifier> for a public-domain test film)
         required: true
         type: string
       recaps:

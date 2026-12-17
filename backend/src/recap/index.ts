@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 
 import { sendMessage } from "../lib/telegram.js";
 
-const JOB_PATTERN = /^(archive:[A-Za-z0-9._-]{1,100}|[A-Za-z0-9_-]{6,64})$/;
+const JOB_PATTERN = /^(archive:[A-Za-z0-9._-]{1,100}|again:[A-Za-z0-9_-]{6,64}|[A-Za-z0-9_-]{6,64})$/;
 const ENGINE_REPORTED = 2;
 const VOICES = new Set(["andrew", "brian", "christopher", "guy", "steffan", "ryan", "ava", "emma", "mix"]);
 
