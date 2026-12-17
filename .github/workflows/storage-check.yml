@@ -1,0 +1,23 @@
+name: Storage limits check
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+        run: |
+          node - <<'JS'
+          const basic = Buffer.from(`${process.env.B2_KEY_ID.trim()}:${process.env.B2_APP_KEY.trim()}`).toString("base64");
+          const a = await (await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", { headers: { Authorization: `Basic ${basic}` } })).json();
+          const api = a.apiInfo.storageApi.apiUrl, dl = a.apiInfo.storageApi.downloadUrl, h = { Authorization: a.authorizationToken };
+          const show = async (label, r) => { const t = await r.text(); let c = ""; try { c = JSON.parse(t).code } catch {} ; console.log(label, r.status, c); return t; };
+          const b = JSON.parse(await show("list_buckets (C)", await fetch(`${api}/b2api/v3/b2_list_buckets`, { method: "POST", headers: h, body: JSON.stringify({ accountId: a.accountId, bucketName: process.env.B2_BUCKET_NAME.trim() }) })));
+          const id = b.buckets?.[0]?.bucketId;
+          await show("get_upload_url", await fetch(`${api}/b2api/v3/b2_get_upload_url`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id }) }));
+          await show("list_file_names (C)", await fetch(`${api}/b2api/v3/b2_list_file_names`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id, maxFileCount: 1, prefix: "sfx/" }) }));
+          await show("download (B)", await fetch(`${dl}/file/${process.env.B2_BUCKET_NAME.trim()}/learning/blocklist.json`, { headers: h }));
+          await show("get_download_authorization (C)", await fetch(`${api}/b2api/v3/b2_get_download_authorization`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id, fileNamePrefix: "share/", validDurationInSeconds: 60 }) }));
+          JS
