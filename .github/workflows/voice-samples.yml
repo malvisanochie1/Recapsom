@@ -25,6 +25,7 @@ jobs:
         run: |
           npm ci --silent
           pip install --quiet --disable-pip-version-check edge-tts
+          sudo apt-get install -y -qq ffmpeg > /dev/null
           npm run --silent voice-samples -- ../frontend/assets/voices
       - name: Save them to the app
         run: |
