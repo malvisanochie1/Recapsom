@@ -12,12 +12,27 @@ jobs:
           node - <<'JS'
           const basic = Buffer.from(`${process.env.B2_KEY_ID.trim()}:${process.env.B2_APP_KEY.trim()}`).toString("base64");
           const a = await (await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", { headers: { Authorization: `Basic ${basic}` } })).json();
-          const api = a.apiInfo.storageApi.apiUrl, dl = a.apiInfo.storageApi.downloadUrl, h = { Authorization: a.authorizationToken };
-          const show = async (label, r) => { const t = await r.text(); let c = ""; try { c = JSON.parse(t).code } catch {} ; console.log(label, r.status, c); return t; };
-          const b = JSON.parse(await show("list_buckets (C)", await fetch(`${api}/b2api/v3/b2_list_buckets`, { method: "POST", headers: h, body: JSON.stringify({ accountId: a.accountId, bucketName: process.env.B2_BUCKET_NAME.trim() }) })));
-          const id = b.buckets?.[0]?.bucketId;
-          await show("get_upload_url", await fetch(`${api}/b2api/v3/b2_get_upload_url`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id }) }));
-          await show("list_file_names (C)", await fetch(`${api}/b2api/v3/b2_list_file_names`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id, maxFileCount: 1, prefix: "sfx/" }) }));
-          await show("download (B)", await fetch(`${dl}/file/${process.env.B2_BUCKET_NAME.trim()}/learning/blocklist.json`, { headers: h }));
-          await show("get_download_authorization (C)", await fetch(`${api}/b2api/v3/b2_get_download_authorization`, { method: "POST", headers: h, body: JSON.stringify({ bucketId: id, fileNamePrefix: "share/", validDurationInSeconds: 60 }) }));
+          const api = a.apiInfo.storageApi.apiUrl, h = { Authorization: a.authorizationToken };
+          const post = async (m, body) => (await fetch(`${api}/b2api/v3/${m}`, { method: "POST", headers: h, body: JSON.stringify(body) })).json();
+          const b = await post("b2_list_buckets", { accountId: a.accountId, bucketName: process.env.B2_BUCKET_NAME.trim() });
+          const bucketId = b.buckets[0].bucketId;
+          console.log("lifecycle rules:", JSON.stringify(b.buckets[0].lifecycleRules));
+          const sums = {}; let startFileName = null, startFileId = null, files = 0;
+          const now = Date.now();
+          do {
+            const r = await post("b2_list_file_versions", { bucketId, maxFileCount: 1000, startFileName, startFileId });
+            for (const f of r.files) {
+              files++;
+              const top = f.fileName.split("/")[0];
+              const age = (now - f.uploadTimestamp) / 86400000;
+              const key = `${top} | ${f.action} | ${age > 7 ? "older than 7 days" : "last 7 days"}`;
+              sums[key] = (sums[key] ?? 0) + (f.contentLength ?? 0);
+            }
+            startFileName = r.nextFileName; startFileId = r.nextFileId;
+          } while (startFileName);
+          let total = 0;
+          for (const [k, v] of Object.entries(sums).sort((x, y) => y[1] - x[1])) { total += v; console.log("size", (v / 1e9).toFixed(2), "GB", k); }
+          console.log("total", (total / 1e9).toFixed(2), "GB in", files, "file versions");
+          const u = await post("b2_list_unfinished_large_files", { bucketId, maxFileCount: 100 });
+          console.log("unfinished uploads:", u.files?.length ?? 0);
           JS
