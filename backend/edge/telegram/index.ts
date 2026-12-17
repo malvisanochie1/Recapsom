@@ -491,9 +491,17 @@ function describe(title: string, status: JobStatus | null, started: Date): strin
 
 /** One line per recent job, read live from storage. */
 async function jobLines(): Promise<string[]> {
-  const jobs = await sql`
+  const rows = await sql`
     select job_id, title, created_at from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 3`;
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  // A newer run of the same movie replaces older ones, so only the latest run per movie is shown.
+  const seen = new Set<string>();
+  const jobs = rows.filter((row) => {
+    const key = String(row.title).trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 3);
   if (!jobs.length) return [];
   const saved = await sql`select job_id, status from public.job_status where job_id in ${
     sql(jobs.map((j) => j.job_id))
@@ -514,9 +522,16 @@ async function jobLines(): Promise<string[]> {
 
 /** Starts the most recent unfinished job again; it skips recaps already delivered and reuses saved scripts. */
 async function resumeLatest(): Promise<string> {
-  const jobs = await sql`
+  const rows = await sql`
     select job_id, title from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 5`;
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  const seen = new Set<string>();
+  const jobs = rows.filter((row) => {
+    const key = String(row.title).trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const auth = await storageAuth();
   for (const job of jobs) {
     const status = await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`);
@@ -649,6 +664,9 @@ movie studies and settings are kept); "resume" continues the latest recap that s
 Storage: the free plan holds 10 GB. When a recap stopped because storage is full, explain that simply and \
 offer to free it up, then resume.
 
+When he asks what is happening or what is next, describe the newest run in the live status: its step and \
+percentage, and what comes after it. Never offer to resume a run that the live status shows as still running.
+
 Rules: reply in plain, warm, short sentences (at most 4), no markdown. Explain problems so a non-technical \
 person understands what happened and what to do next. Never invent progress, numbers or \
 results: use only the live status below. Only choose "start" when he clearly asks to start and the setup is \
@@ -703,7 +721,9 @@ function missing(draft: Draft): string[] {
 
 /** Carries out what the assistant decided, then shows the setup's next step when there is one. */
 async function act(plan: Plan, draft: Draft): Promise<void> {
-  if (plan.reply) await say(plan.reply);
+  // These actions report their own real outcome; a reply written before knowing it could contradict it.
+  const reportsItself = plan.action === "resume" || plan.action === "free_storage";
+  if (plan.reply && !reportsItself) await say(plan.reply);
   switch (plan.action) {
     case "voices":
       await sendVoiceSamples();
