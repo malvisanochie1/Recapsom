@@ -18,7 +18,7 @@ on:
         default: ""
         type: string
       voice:
-        description: Voice (andrew, brian, christopher, guy, steffan, ryan, ava, emma or mix); blank keeps the job's choice
+        description: Voice (andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo or ezinne (Nigerian), or mix); blank keeps the job's choice
         required: false
         default: ""
         type: string

@@ -11,6 +11,8 @@ export const VOICES = [
   { value: 'ryan', label: 'Ryan (UK)', speed: 1.5 },
   { value: 'ava', label: 'Ava', speed: 1.5 },
   { value: 'emma', label: 'Emma', speed: 1.3 },
+  { value: 'abeo', label: 'Abeo (Nigerian)', speed: 1.4 },
+  { value: 'ezinne', label: 'Ezinne (Nigerian)', speed: 1.6 },
   { value: 'mix', label: 'Mix', speed: null },
 ] as const;
 

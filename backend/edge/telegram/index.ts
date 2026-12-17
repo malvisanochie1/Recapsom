@@ -18,7 +18,11 @@ const GITHUB_TOKEN = env("GITHUB_TOKEN");
 const GITHUB_REPO = env("GITHUB_REPO");
 const GROQ_KEY = env("GROQ_KEY");
 
-const sql = postgres(env("SUPABASE_DB_URL"), { prepare: false, max: 1, idle_timeout: 5 });
+const sql = postgres(env("SUPABASE_DB_URL"), {
+  prepare: false,
+  max: 1,
+  idle_timeout: 5,
+});
 
 const VOICES: Record<string, { label: string; speed: number | null }> = {
   andrew: { label: "Andrew", speed: 1.4 },
@@ -29,6 +33,8 @@ const VOICES: Record<string, { label: string; speed: number | null }> = {
   ryan: { label: "Ryan (UK)", speed: 1.5 },
   ava: { label: "Ava", speed: 1.5 },
   emma: { label: "Emma", speed: 1.3 },
+  abeo: { label: "🇳🇬 Abeo", speed: 1.4 },
+  ezinne: { label: "🇳🇬 Ezinne", speed: 1.6 },
   mix: { label: "Mix (a different voice per recap)", speed: null },
 };
 const RECAPS = [2, 3, 4];
@@ -85,14 +91,21 @@ interface ButtonPress {
   message?: { chat: Chat };
 }
 
-async function telegram(method: string, body: Record<string, unknown>): Promise<void> {
-  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) console.log(`telegram ${method} refused (${response.status})`);
+async function telegram(
+  method: string,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const response = await fetch(
+    `https://api.telegram.org/bot${BOT_TOKEN}/${method}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!response.ok)
+    console.log(`telegram ${method} refused (${response.status})`);
 }
 
 function say(text: string, buttons?: Button[][]): Promise<void> {
@@ -106,22 +119,24 @@ function say(text: string, buttons?: Button[][]): Promise<void> {
 
 function rows(buttons: Button[], perRow: number): Button[][] {
   const out: Button[][] = [];
-  for (let i = 0; i < buttons.length; i += perRow) out.push(buttons.slice(i, i + perRow));
+  for (let i = 0; i < buttons.length; i += perRow)
+    out.push(buttons.slice(i, i + perRow));
   return out;
 }
 
 // ---------- Drafts ----------
 
 async function loadDraft(): Promise<Draft | null> {
-  const found = await sql`select draft from public.bot_drafts where chat_id = ${OWNER_CHAT_ID}`;
+  const found =
+    await sql`select draft from public.bot_drafts where chat_id = ${OWNER_CHAT_ID}`;
   return (found[0]?.draft as Draft | undefined) ?? null;
 }
 
 async function saveDraft(draft: Draft): Promise<void> {
   await sql`
-    insert into public.bot_drafts (chat_id, draft, updated_at) values (${OWNER_CHAT_ID}, ${
-    sql.json(draft as postgres.JSONValue)
-  }, now())
+    insert into public.bot_drafts (chat_id, draft, updated_at) values (${OWNER_CHAT_ID}, ${sql.json(
+      draft as postgres.JSONValue,
+    )}, now())
     on conflict (chat_id) do update set draft = excluded.draft, updated_at = now()`;
 }
 
@@ -132,23 +147,36 @@ async function clearDraft(): Promise<void> {
 // ---------- Understanding the owner's note ----------
 
 /** Groq's free models change over time, so each request tries these in order. */
-const CHAT_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"];
+const CHAT_MODELS = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+];
 
-async function askModel(messages: { role: string; content: string }[], temperature: number): Promise<string | null> {
+async function askModel(
+  messages: { role: string; content: string }[],
+  temperature: number,
+): Promise<string | null> {
   for (const model of CHAT_MODELS) {
     try {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${GROQ_KEY}`, "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(20_000),
-        body: JSON.stringify({
-          model,
-          temperature,
-          max_tokens: 1500,
-          response_format: { type: "json_object" },
-          messages,
-        }),
-      });
+      const response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${GROQ_KEY}`,
+            "Content-Type": "application/json",
+          },
+          signal: AbortSignal.timeout(20_000),
+          body: JSON.stringify({
+            model,
+            temperature,
+            max_tokens: 1500,
+            response_format: { type: "json_object" },
+            messages,
+          }),
+        },
+      );
       if (!response.ok) {
         console.log(`model ${model} refused (${response.status})`);
         continue;
@@ -174,7 +202,7 @@ async function readNote(text: string): Promise<Partial<Draft>> {
           content:
             "Extract recap settings from the user's note. Reply with a JSON object using only the keys the note " +
             'actually states: "title" (the movie name), "recaps" (number of recaps), "minutes" (length of each ' +
-            'recap), "voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, mix), "speed" ' +
+            'recap), "voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo, ezinne, mix; abeo or ezinne when the note asks for a Nigerian voice), "speed" ' +
             "(narration speed like 1.5). Leave out anything not stated.",
         },
         { role: "user", content: text.slice(0, 600) },
@@ -184,15 +212,19 @@ async function readNote(text: string): Promise<Partial<Draft>> {
     if (!content) return {};
     const parsed = JSON.parse(content) as Record<string, unknown>;
     const out: Partial<Draft> = {};
-    if (typeof parsed.title === "string" && parsed.title.trim()) out.title = parsed.title.trim().slice(0, 120);
+    if (typeof parsed.title === "string" && parsed.title.trim())
+      out.title = parsed.title.trim().slice(0, 120);
     const recaps = Number(parsed.recaps);
-    if (Number.isInteger(recaps) && recaps >= 1 && recaps <= 5) out.recaps = recaps;
+    if (Number.isInteger(recaps) && recaps >= 1 && recaps <= 5)
+      out.recaps = recaps;
     const minutes = Number(parsed.minutes);
-    if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30) out.minutes = Math.round(minutes);
+    if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30)
+      out.minutes = Math.round(minutes);
     const voice = String(parsed.voice ?? "").toLowerCase();
     if (voice in VOICES) out.voice = voice;
     const speed = Number(parsed.speed);
-    if (Number.isFinite(speed) && speed >= 1 && speed <= 2) out.speed = Math.round(speed * 10) / 10;
+    if (Number.isFinite(speed) && speed >= 1 && speed <= 2)
+      out.speed = Math.round(speed * 10) / 10;
     return out;
   } catch {
     return {};
@@ -202,7 +234,8 @@ async function readNote(text: string): Promise<Partial<Draft>> {
 function merge(draft: Draft, found: Partial<Draft>, note: string): Draft {
   const next: Draft = { ...draft, ...found };
   const words = note.trim();
-  if (words) next.note = [draft.note, words].filter(Boolean).join(" ").slice(0, 500);
+  if (words)
+    next.note = [draft.note, words].filter(Boolean).join(" ").slice(0, 500);
   if (next.voice === "mix") next.speed = null;
   return next;
 }
@@ -221,43 +254,78 @@ function cleanName(fileName: string): string {
 
 async function askNext(draft: Draft): Promise<void> {
   if (!draft.source) {
-    await say("Send me the movie (as a file, up to 2 GB) or a link to it. Add a note if you like.");
+    await say(
+      "Send me the movie (as a file, up to 2 GB) or a link to it. Add a note if you like.",
+    );
     return;
   }
   if (!draft.title) {
     draft.askingTitle = true;
     await saveDraft(draft);
-    const guess = draft.source.type === "telegram" ? cleanName(draft.source.fileName) : "";
+    const guess =
+      draft.source.type === "telegram" ? cleanName(draft.source.fileName) : "";
     await say(
       "What's the movie called? Type the name.",
-      guess ? [[{ text: `Use “${guess}”`, callback_data: `title:${guess.slice(0, 50)}` }]] : undefined,
+      guess
+        ? [
+            [
+              {
+                text: `Use “${guess}”`,
+                callback_data: `title:${guess.slice(0, 50)}`,
+              },
+            ],
+          ]
+        : undefined,
     );
     return;
   }
   if (!draft.recaps) {
-    await say("How many recaps?", [RECAPS.map((n) => ({ text: String(n), callback_data: `recaps:${n}` }))]);
+    await say("How many recaps?", [
+      RECAPS.map((n) => ({ text: String(n), callback_data: `recaps:${n}` })),
+    ]);
     return;
   }
   if (!draft.minutes) {
     await say(
       "How long should each recap be?",
-      rows(MINUTES.map((n) => ({ text: `${n} min`, callback_data: `minutes:${n}` })), 3),
+      rows(
+        MINUTES.map((n) => ({
+          text: `${n} min`,
+          callback_data: `minutes:${n}`,
+        })),
+        3,
+      ),
     );
     return;
   }
   if (!draft.voice) {
-    await say("Which voice?", [
-      ...rows(Object.entries(VOICES).map(([id, v]) => ({ text: v.label, callback_data: `voice:${id}` })), 3),
-      [{ text: "🔊 Hear the voices first", callback_data: "hear" }],
-    ]);
+    await say(
+      "Which voice? For Nigerian and African movies, the 🇳🇬 voices have a Nigerian accent.",
+      [
+        [{ text: "🔊 Hear each voice, then pick", callback_data: "hear" }],
+        ...rows(
+          Object.entries(VOICES).map(([id, v]) => ({
+            text: v.label,
+            callback_data: `voice:${id}`,
+          })),
+          3,
+        ),
+      ],
+    );
     return;
   }
   if (draft.speed === undefined) {
     const own = VOICES[draft.voice]?.speed;
-    await say("Narration speed? The chosen length stays the final length; faster tells more story.", [
-      [{ text: `Voice's own (${own}x)`, callback_data: "speed:own" }],
-      ...rows(SPEEDS.map((n) => ({ text: `${n}x`, callback_data: `speed:${n}` })), 4),
-    ]);
+    await say(
+      "Narration speed? The chosen length stays the final length; faster tells more story.",
+      [
+        [{ text: `Voice's own (${own}x)`, callback_data: "speed:own" }],
+        ...rows(
+          SPEEDS.map((n) => ({ text: `${n}x`, callback_data: `speed:${n}` })),
+          4,
+        ),
+      ],
+    );
     return;
   }
   await say(summary(draft), [
@@ -270,12 +338,14 @@ async function askNext(draft: Draft): Promise<void> {
 }
 
 function summary(draft: Draft): string {
-  const source = draft.source?.type === "telegram"
-    ? `the file you sent (${(draft.source.size / 1024 ** 3).toFixed(2)} GB)`
-    : draft.source?.type === "url"
-    ? "the link you sent"
-    : "a free public-domain copy";
-  const speed = draft.speed === null ? "each voice's own speed" : `${draft.speed}x`;
+  const source =
+    draft.source?.type === "telegram"
+      ? `the file you sent (${(draft.source.size / 1024 ** 3).toFixed(2)} GB)`
+      : draft.source?.type === "url"
+        ? "the link you sent"
+        : "a free public-domain copy";
+  const speed =
+    draft.speed === null ? "each voice's own speed" : `${draft.speed}x`;
   return [
     "Ready to start:",
     `🎬 ${draft.title}`,
@@ -291,14 +361,17 @@ function summary(draft: Draft): string {
 // ---------- Starting the job ----------
 
 function randomId(length: number): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   const bytes = crypto.getRandomValues(new Uint8Array(length));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
 async function sha1(data: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-1", data);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 interface StorageAuth {
@@ -309,11 +382,15 @@ interface StorageAuth {
 
 async function storageAuth(): Promise<StorageAuth> {
   const basic = btoa(`${env("B2_KEY_ID")}:${env("B2_APP_KEY")}`);
-  const response = await fetch("https://api.backblazeb2.com/b2api/v3/b2_authorize_account", {
-    headers: { Authorization: `Basic ${basic}` },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`storage sign-in refused (${response.status})`);
+  const response = await fetch(
+    "https://api.backblazeb2.com/b2api/v3/b2_authorize_account",
+    {
+      headers: { Authorization: `Basic ${basic}` },
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`storage sign-in refused (${response.status})`);
   return await response.json();
 }
 
@@ -332,19 +409,29 @@ async function readJson<T>(auth: StorageAuth, name: string): Promise<T | null> {
 async function storeJson(files: Record<string, unknown>): Promise<void> {
   const auth = await storageAuth();
   const api = auth.apiInfo.storageApi.apiUrl;
-  const headers = { Authorization: auth.authorizationToken, "Content-Type": "application/json" };
+  const headers = {
+    Authorization: auth.authorizationToken,
+    "Content-Type": "application/json",
+  };
   const buckets = await (
     await fetch(`${api}/b2api/v3/b2_list_buckets`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ accountId: auth.accountId, bucketName: env("B2_BUCKET_NAME") }),
+      body: JSON.stringify({
+        accountId: auth.accountId,
+        bucketName: env("B2_BUCKET_NAME"),
+      }),
     })
   ).json();
   const bucketId = buckets.buckets?.[0]?.bucketId;
   if (!bucketId) throw new Error("storage bucket not reachable");
   for (const [name, value] of Object.entries(files)) {
     const upload = await (
-      await fetch(`${api}/b2api/v3/b2_get_upload_url`, { method: "POST", headers, body: JSON.stringify({ bucketId }) })
+      await fetch(`${api}/b2api/v3/b2_get_upload_url`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ bucketId }),
+      })
     ).json();
     const body = new TextEncoder().encode(JSON.stringify(value));
     const response = await fetch(upload.uploadUrl, {
@@ -357,27 +444,42 @@ async function storeJson(files: Record<string, unknown>): Promise<void> {
       },
       body,
     });
-    if (!response.ok) throw new Error(`storage refused ${name} (${response.status})`);
+    if (!response.ok)
+      throw new Error(`storage refused ${name} (${response.status})`);
   }
 }
 
-async function dispatch(workflow: string, inputs: Record<string, string>): Promise<void> {
-  const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${workflow}/dispatches`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${GITHUB_TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "recapsom-bot",
+async function dispatch(
+  workflow: string,
+  inputs: Record<string, string>,
+): Promise<void> {
+  const response = await fetch(
+    `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${workflow}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "recapsom-bot",
+      },
+      body: JSON.stringify({ ref: "main", inputs }),
+      signal: AbortSignal.timeout(15_000),
     },
-    body: JSON.stringify({ ref: "main", inputs }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`GitHub refused to start ${workflow} (${response.status})`);
+  );
+  if (!response.ok)
+    throw new Error(`GitHub refused to start ${workflow} (${response.status})`);
 }
 
 async function startJob(draft: Draft): Promise<void> {
-  if (!draft.source || !draft.title || !draft.recaps || !draft.minutes || !draft.voice || draft.speed === undefined) {
+  if (
+    !draft.source ||
+    !draft.title ||
+    !draft.recaps ||
+    !draft.minutes ||
+    !draft.voice ||
+    draft.speed === undefined
+  ) {
     await askNext(draft);
     return;
   }
@@ -395,9 +497,16 @@ async function startJob(draft: Draft): Promise<void> {
   };
   await storeJson({
     [`jobs/${id}/job.json`]: job,
-    [`jobs/${id}/status.json`]: { stage: "queued", updated: Math.floor(Date.now() / 1000) },
+    [`jobs/${id}/status.json`]: {
+      stage: "queued",
+      updated: Math.floor(Date.now() / 1000),
+    },
   });
-  await dispatch("recap.yml", { job: id, recaps: String(draft.recaps), minutes: String(draft.minutes) });
+  await dispatch("recap.yml", {
+    job: id,
+    recaps: String(draft.recaps),
+    minutes: String(draft.minutes),
+  });
   // So the job also shows in the app, under the account linked to this chat.
   await sql`
     insert into public.jobs (user_id, id, title, recaps)
@@ -448,13 +557,17 @@ function percent(status: JobStatus): number {
       return 2;
     case "studying": {
       // Watching usually takes 20 to 40 minutes; count it as the first 30%.
-      const minutes = (Date.now() / 1000 - (status.started ?? status.updated)) / 60;
+      const minutes =
+        (Date.now() / 1000 - (status.started ?? status.updated)) / 60;
       return Math.round(5 + Math.min(24, minutes * 0.8));
     }
     case "making": {
       const of = Math.max(1, status.of ?? 1);
       const share = STEP_SHARE[status.step ?? ""] ?? 0.05;
-      return Math.min(99, Math.round(30 + (70 * ((status.recap ?? 1) - 1 + share)) / of));
+      return Math.min(
+        99,
+        Math.round(30 + (70 * ((status.recap ?? 1) - 1 + share)) / of),
+      );
     }
     case "done":
       return 100;
@@ -463,7 +576,11 @@ function percent(status: JobStatus): number {
   }
 }
 
-function describe(title: string, status: JobStatus | null, started: Date): string {
+function describe(
+  title: string,
+  status: JobStatus | null,
+  started: Date,
+): string {
   const since = ago(started.getTime() / 1000);
   if (!status) return `🎬 ${title}: waiting to start (sent ${since}).`;
   const ready = status.results?.length ?? 0;
@@ -496,26 +613,33 @@ async function jobLines(): Promise<string[]> {
     where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
   // A newer run of the same movie replaces older ones, so only the latest run per movie is shown.
   const seen = new Set<string>();
-  const jobs = rows.filter((row) => {
-    const key = String(row.title).trim().toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(0, 3);
+  const jobs = rows
+    .filter((row) => {
+      const key = String(row.title).trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 3);
   if (!jobs.length) return [];
-  const saved = await sql`select job_id, status from public.job_status where job_id in ${
-    sql(jobs.map((j) => j.job_id))
-  }`;
-  const known = new Map(saved.map((row) => [String(row.job_id), row.status as JobStatus]));
+  const saved =
+    await sql`select job_id, status from public.job_status where job_id in ${sql(
+      jobs.map((j) => j.job_id),
+    )}`;
+  const known = new Map(
+    saved.map((row) => [String(row.job_id), row.status as JobStatus]),
+  );
   const auth = known.size < jobs.length ? await storageAuth() : null;
   return await Promise.all(
     jobs.map(async (job) =>
       describe(
         String(job.title),
         known.get(String(job.job_id)) ??
-          (auth ? await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`) : null),
+          (auth
+            ? await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`)
+            : null),
         job.created_at,
-      )
+      ),
     ),
   );
 }
@@ -534,11 +658,21 @@ async function resumeLatest(): Promise<string> {
   });
   const auth = await storageAuth();
   for (const job of jobs) {
-    const status = await readJson<JobStatus>(auth, `jobs/${job.job_id}/status.json`);
+    const status = await readJson<JobStatus>(
+      auth,
+      `jobs/${job.job_id}/status.json`,
+    );
     if (status?.stage === "done") continue;
-    const isRunning = status && status.stage !== "failed" && Date.now() / 1000 - status.updated < 20 * 60;
-    if (isRunning) return `${job.title} is still running, so there's nothing to resume yet.`;
-    const spec = await readJson<{ recaps: number; minutes: number }>(auth, `jobs/${job.job_id}/job.json`);
+    const isRunning =
+      status &&
+      status.stage !== "failed" &&
+      Date.now() / 1000 - status.updated < 20 * 60;
+    if (isRunning)
+      return `${job.title} is still running, so there's nothing to resume yet.`;
+    const spec = await readJson<{ recaps: number; minutes: number }>(
+      auth,
+      `jobs/${job.job_id}/job.json`,
+    );
     if (!spec) continue;
     await dispatch("recap.yml", {
       job: String(job.job_id),
@@ -552,14 +686,18 @@ async function resumeLatest(): Promise<string> {
 
 /** How full the free storage is, as last measured by a job or a clean-up. */
 async function storageLine(): Promise<string> {
-  const usage = await readJson<{ used: number; limit: number; updated: number }>(
-    await storageAuth(),
-    "storage/usage.json",
-  );
+  const usage = await readJson<{
+    used: number;
+    limit: number;
+    updated: number;
+  }>(await storageAuth(), "storage/usage.json");
   if (!usage) return "Storage use not measured yet.";
   const share = Math.round((usage.used / usage.limit) * 100);
-  return `Storage: ${(usage.used / 1e9).toFixed(1)} of ${(usage.limit / 1e9).toFixed(0)} GB used (${share}%), ` +
-    `measured ${ago(usage.updated)}.` + (share >= 80 ? " Almost full: say “free up storage”." : "");
+  return (
+    `Storage: ${(usage.used / 1e9).toFixed(1)} of ${(usage.limit / 1e9).toFixed(0)} GB used (${share}%), ` +
+    `measured ${ago(usage.updated)}.` +
+    (share >= 80 ? " Almost full: say “free up storage”." : "")
+  );
 }
 
 async function freeUpStorage(): Promise<string> {
@@ -571,32 +709,61 @@ async function sendStatus(): Promise<void> {
   const lines = await jobLines();
   const space = await storageLine().catch(() => "");
   await say(
-    [lines.length ? lines.join("\n\n") : "No recaps started from here yet. Send me a movie to start one.", space]
+    [
+      lines.length
+        ? lines.join("\n\n")
+        : "No recaps started from here yet. Send me a movie to start one.",
+      space,
+    ]
       .filter(Boolean)
       .join("\n\n"),
   );
 }
 
-const SAMPLE_BASE = () => `https://raw.githubusercontent.com/${GITHUB_REPO}/main/frontend/assets/voices`;
+const SAMPLE_BASE = () =>
+  `https://raw.githubusercontent.com/${GITHUB_REPO}/main/frontend/assets/voices/at-speed`;
 
-/** Plays each voice reading the same line, at natural speed. */
-async function sendVoiceSamples(): Promise<void> {
-  await say("Here's each voice reading the same line, at natural speed (recaps play faster):");
+/**
+ * Plays each voice reading the same line at its starting speed, exactly as a recap sounds. When a recap is
+ * being set up, each sample carries a button that picks that voice.
+ */
+async function sendVoiceSamples(canPick = false): Promise<void> {
+  await say(
+    canPick
+      ? "Here's each voice reading the same line, as it sounds in a recap. Tap Use under the one you like."
+      : "Here's each voice reading the same line, as it sounds in a recap:",
+  );
   for (const [id, voice] of Object.entries(VOICES)) {
     if (id === "mix") continue;
+    const name = voice.label.replace("🇳🇬 ", "");
     await telegram("sendAudio", {
       chat_id: OWNER_CHAT_ID,
       audio: `${SAMPLE_BASE()}/${id}.mp3`,
-      title: voice.label,
-      performer: `Starts at ${voice.speed}x`,
+      title: name,
+      performer: voice.label.startsWith("🇳🇬")
+        ? `Nigerian accent, ${voice.speed}x`
+        : `${voice.speed}x`,
+      ...(canPick
+        ? {
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: `Use ${name}`, callback_data: `voice:${id}` }],
+              ],
+            },
+          }
+        : {}),
     });
   }
 }
 
-const ASKS_FOR_STATUS = /\b(done|ready|finished|status|progress|how far|how long|still)\b/i;
+const ASKS_FOR_STATUS =
+  /\b(done|ready|finished|status|progress|how far|how long|still)\b/i;
 
 function isQuestion(text: string): boolean {
-  return /\?\s*$/.test(text) || /^(can|could|is|are|what|how|when|where|why|do|does|will)\b/i.test(text);
+  return (
+    /\?\s*$/.test(text) ||
+    /^(can|could|is|are|what|how|when|where|why|do|does|will)\b/i.test(text)
+  );
 }
 
 // ---------- Conversation ----------
@@ -604,7 +771,8 @@ function isQuestion(text: string): boolean {
 type Turn = { role: "user" | "assistant"; content: string };
 
 async function loadHistory(): Promise<Turn[]> {
-  const found = await sql`select messages from public.bot_history where chat_id = ${OWNER_CHAT_ID}`;
+  const found =
+    await sql`select messages from public.bot_history where chat_id = ${OWNER_CHAT_ID}`;
   return (found[0]?.messages as Turn[] | undefined) ?? [];
 }
 
@@ -651,10 +819,12 @@ sparse sound effects. Finished videos and a private 7-day watch link arrive in t
 
 Settings: recaps per movie 1 to 5 (usual 3); length per recap 3 to 30 minutes (default 10; the chosen length is \
 the final length); voices: andrew (starts at 1.4x), brian (1.3x), christopher (1.5x), guy (1.4x), steffan \
-(1.5x), ryan (British, 1.5x), ava (female, 1.5x), emma (female, 1.3x), mix (a different voice per recap); \
+(1.5x), ryan (British, 1.5x), ava (female, 1.5x), emma (female, 1.3x), abeo (Nigerian accent, male, 1.4x), \
+ezinne (Nigerian accent, female, 1.6x), mix (a different international voice per recap). For Nigerian and other \
+African movies suggest abeo or ezinne; for foreign movies the international voices; \
 narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story in the same length.
 
-You can do these actions: "voices" sends the 8 voice samples as audio; "status" (you already see live status \
+You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
 below, so just answer); "suggest" asks for recent movie picks; "update" changes the setup being prepared \
 (use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
@@ -684,8 +854,12 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     space,
     `Recaps started from this chat:\n${lines.length ? lines.join("\n") : "none yet"}`,
     `Setup being prepared: ${draft.source ? summary(draft) : "none"}`,
-    draft.source ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}` : "",
-  ].filter(Boolean).join("\n\n");
+    draft.source
+      ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   try {
     const content = await askModel(
       [
@@ -697,12 +871,19 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     );
     if (!content) return null;
     const parsed = JSON.parse(content) as Record<string, unknown>;
-    const action = ACTIONS.includes(parsed.action as Action) ? (parsed.action as Action) : "none";
+    const action = ACTIONS.includes(parsed.action as Action)
+      ? (parsed.action as Action)
+      : "none";
     const raw = (parsed.settings ?? {}) as Record<string, unknown>;
-    const settings: Plan["settings"] = await readNote(JSON.stringify(raw)).catch(() => ({}));
+    const settings: Plan["settings"] = await readNote(
+      JSON.stringify(raw),
+    ).catch(() => ({}));
     if (raw.speed === "own") settings.speed = null;
-    if (typeof raw.noteAdd === "string" && raw.noteAdd.trim()) settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
-    const text_ = String(parsed.reply ?? "").trim().slice(0, 1200);
+    if (typeof raw.noteAdd === "string" && raw.noteAdd.trim())
+      settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
+    const text_ = String(parsed.reply ?? "")
+      .trim()
+      .slice(0, 1200);
     return { reply: text_, action, settings };
   } catch {
     return null;
@@ -722,11 +903,12 @@ function missing(draft: Draft): string[] {
 /** Carries out what the assistant decided, then shows the setup's next step when there is one. */
 async function act(plan: Plan, draft: Draft): Promise<void> {
   // These actions report their own real outcome; a reply written before knowing it could contradict it.
-  const reportsItself = plan.action === "resume" || plan.action === "free_storage";
+  const reportsItself =
+    plan.action === "resume" || plan.action === "free_storage";
   if (plan.reply && !reportsItself) await say(plan.reply);
   switch (plan.action) {
     case "voices":
-      await sendVoiceSamples();
+      await sendVoiceSamples(Boolean(draft.source && !draft.voice));
       break;
     case "suggest":
       await dispatch("suggest-movies.yml", {});
@@ -785,7 +967,10 @@ async function onMessage(message: Message): Promise<void> {
   if (/^\/resume\b/i.test(text)) return say(await resumeLatest());
   if (/^\/storage\b/i.test(text)) return say(await storageLine());
   if (/^\/freeup\b/i.test(text)) return say(await freeUpStorage());
-  if (/^\/voices\b/i.test(text)) return sendVoiceSamples();
+  if (/^\/voices\b/i.test(text)) {
+    const waiting = await loadDraft();
+    return sendVoiceSamples(Boolean(waiting?.source && !waiting.voice));
+  }
   if (/^\/suggest\b/i.test(text)) {
     await dispatch("suggest-movies.yml", {});
     return say("Looking for movies now. Picks arrive here in about a minute.");
@@ -795,12 +980,27 @@ async function onMessage(message: Message): Promise<void> {
 
   if (file) {
     const fileName = String(file.file_name ?? "movie.mp4");
-    const isVideo = message.video || String(file.mime_type ?? "").startsWith("video/") ||
+    const isVideo =
+      message.video ||
+      String(file.mime_type ?? "").startsWith("video/") ||
       VIDEO_EXTENSIONS.test(fileName);
-    if (!isVideo) return say("That doesn't look like a video file. Send the movie as an MP4, MKV, MOV or similar.");
+    if (!isVideo)
+      return say(
+        "That doesn't look like a video file. Send the movie as an MP4, MKV, MOV or similar.",
+      );
     const size = Number(file.file_size ?? 0);
-    if (size > MAX_FILE_BYTES) return say("That file is over Telegram's limit. Send a link to it instead.");
-    draft = { source: { type: "telegram", messageId: Number(message.message_id), fileName, size } };
+    if (size > MAX_FILE_BYTES)
+      return say(
+        "That file is over Telegram's limit. Send a link to it instead.",
+      );
+    draft = {
+      source: {
+        type: "telegram",
+        messageId: Number(message.message_id),
+        fileName,
+        size,
+      },
+    };
     draft = merge(draft, await readNote(text), text);
     await saveDraft(draft);
     return askNext(draft);
@@ -809,7 +1009,11 @@ async function onMessage(message: Message): Promise<void> {
   const link = text.match(/https:\/\/\S+/)?.[0];
   if (link) {
     const rest = text.replace(link, "").trim();
-    draft = merge({ source: { type: "url", url: link.slice(0, 2000) } }, await readNote(rest), rest);
+    draft = merge(
+      { source: { type: "url", url: link.slice(0, 2000) } },
+      await readNote(rest),
+      rest,
+    );
     await saveDraft(draft);
     return askNext(draft);
   }
@@ -817,8 +1021,15 @@ async function onMessage(message: Message): Promise<void> {
   const archive = text.match(ARCHIVE_PREFIX);
   if (archive) {
     const name = archive[1].trim();
-    const identifier = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 100);
-    draft = { source: { type: "archive", identifier }, title: name.slice(0, 120) };
+    const identifier = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "")
+      .slice(0, 100);
+    draft = {
+      source: { type: "archive", identifier },
+      title: name.slice(0, 120),
+    };
     await saveDraft(draft);
     return askNext(draft);
   }
@@ -831,12 +1042,16 @@ async function onMessage(message: Message): Promise<void> {
 
   const plan = await think(text, draft);
   if (plan) {
-    await remember([{ role: "user", content: text }, { role: "assistant", content: plan.reply }]);
+    await remember([
+      { role: "user", content: text },
+      { role: "assistant", content: plan.reply },
+    ]);
     return act(plan, draft);
   }
 
   // The assistant is unreachable: fall back to simple rules.
-  if (ASKS_FOR_STATUS.test(text) || (isQuestion(text) && !draft.source)) return sendStatus();
+  if (ASKS_FOR_STATUS.test(text) || (isQuestion(text) && !draft.source))
+    return sendStatus();
   if (!draft.source) return say(HELP);
   if (isQuestion(text)) return askNext(draft);
   draft = merge(draft, await readNote(text), text);
@@ -855,18 +1070,21 @@ async function onButton(query: ButtonPress): Promise<void> {
     return say("Dropped. Send a movie whenever you're ready.");
   }
   if (key === "hear") {
-    await sendVoiceSamples();
-    return askNext(draft);
+    // The samples carry their own Use buttons, so the question is not asked again underneath them.
+    return sendVoiceSamples(Boolean(draft.source && !draft.voice));
   }
   if (!draft.source) return say(HELP);
   if (key === "start") {
     try {
       await startJob(draft);
     } catch (error) {
-      console.log(`start failed: ${error instanceof Error ? error.message : "unknown"}`);
-      await say("I couldn't start it. Check that the studio keys are still valid, then tap Start again.", [
-        [{ text: "Start ▶️", callback_data: "start" }],
-      ]);
+      console.log(
+        `start failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      await say(
+        "I couldn't start it. Check that the studio keys are still valid, then tap Start again.",
+        [[{ text: "Start ▶️", callback_data: "start" }]],
+      );
     }
     return;
   }
@@ -882,7 +1100,12 @@ async function onButton(query: ButtonPress): Promise<void> {
     draft.voice = value;
     if (value === "mix") draft.speed = null;
   } else if (key === "speed") {
-    draft.speed = value === "own" ? null : SPEEDS.includes(Number(value)) ? Number(value) : draft.speed;
+    draft.speed =
+      value === "own"
+        ? null
+        : SPEEDS.includes(Number(value))
+          ? Number(value)
+          : draft.speed;
   }
   await saveDraft(draft);
   return askNext(draft);
@@ -893,18 +1116,26 @@ async function onButton(query: ButtonPress): Promise<void> {
 function sameSecret(given: string): boolean {
   if (!WEBHOOK_SECRET || given.length !== WEBHOOK_SECRET.length) return false;
   let diff = 0;
-  for (let i = 0; i < given.length; i++) diff |= given.charCodeAt(i) ^ WEBHOOK_SECRET.charCodeAt(i);
+  for (let i = 0; i < given.length; i++)
+    diff |= given.charCodeAt(i) ^ WEBHOOK_SECRET.charCodeAt(i);
   return diff === 0;
 }
 
 Deno.serve(async (request) => {
-  if (request.method !== "POST") return new Response("Not found", { status: 404 });
-  if (!sameSecret(request.headers.get("x-telegram-bot-api-secret-token") ?? "")) {
+  if (request.method !== "POST")
+    return new Response("Not found", { status: 404 });
+  if (
+    !sameSecret(request.headers.get("x-telegram-bot-api-secret-token") ?? "")
+  ) {
     return new Response("Forbidden", { status: 403 });
   }
-  if (Number(request.headers.get("content-length") ?? 0) > 1_000_000) return new Response("Too large", { status: 413 });
+  if (Number(request.headers.get("content-length") ?? 0) > 1_000_000)
+    return new Response("Too large", { status: 413 });
   try {
-    const update = (await request.json()) as { message?: Message; callback_query?: ButtonPress };
+    const update = (await request.json()) as {
+      message?: Message;
+      callback_query?: ButtonPress;
+    };
     const message = update.message;
     const query = update.callback_query;
     const chat = message?.chat ?? query?.message?.chat;
@@ -914,7 +1145,9 @@ Deno.serve(async (request) => {
       else if (message) await onMessage(message);
     }
   } catch (error) {
-    console.log(`update failed: ${error instanceof Error ? error.message : "unknown"}`);
+    console.log(
+      `update failed: ${error instanceof Error ? error.message : "unknown"}`,
+    );
   }
   // Always 200, so Telegram never retries an update over and over.
   return new Response("ok");
