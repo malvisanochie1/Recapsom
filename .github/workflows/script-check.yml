@@ -74,7 +74,7 @@ jobs:
           for beat in narration:
               for seg in footage.fill(beat, 8.0, 1.5):
                   cuts += 1
-                  if beat.moment_start is not None and beat.moment_start - 20 <= seg.start <= beat.moment_end + 20:
+                  if beat.moment_start is not None and beat.moment_start - 20 <= seg.source_start <= beat.moment_end + 20:
                       near += 1
           print("cuts", cuts, "taken from within 20s of the moment", near)
           PY
