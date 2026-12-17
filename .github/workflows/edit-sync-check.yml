@@ -1,0 +1,91 @@
+name: Edit sync check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch engine
+        uses: actions/checkout@v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: .engine
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check ./.engine/engine
+          rm -rf .engine
+      - name: Measure how well footage follows the narration (numbers only)
+        env:
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+        run: |
+          python - <<'PY'
+          import os, re, statistics
+          from recapsom.clients.b2 import B2Client
+          from recapsom.models import Study
+          b2 = B2Client(os.environ["B2_KEY_ID"].strip(), os.environ["B2_APP_KEY"].strip(), os.environ["B2_BUCKET_NAME"].strip())
+          projects = sorted(n for n in b2.list_names("out/") if n.endswith("/project.json"))
+          print("projects", len(projects))
+          studies = [n for n in b2.list_names("studies/") if re.search(r"/study-v\d+\.json$", n)]
+          for name in projects[-2:]:
+              project = b2.get_json(name)
+              job = name.split("/")[1]
+              spec = b2.get_json(f"jobs/{job}/job.json") or {}
+              draft = b2.get_json(name.replace("project.json", "draft.json")) or {}
+              study = None
+              for s in studies:
+                  data = b2.get_json(s)
+                  if data and abs(data.get("duration", 0)) > 0:
+                      study = Study.from_json(data); break
+              shots = {s.index: s for s in study.shots}
+              print("---", name.split("/")[2], "shots", len(study.shots), "with notes", len(study.notes), "lines", len(study.lines))
+              beats = draft.get("script", {}).get("beats", [])
+              asked = [b for b in beats if b["kind"] == "narration"]
+              nshots = [len(b.get("shots", [])) for b in asked]
+              valid = [sum(1 for i in b.get("shots", []) if i in shots) for b in asked]
+              noted = [sum(1 for i in b.get("shots", []) if i in study.notes) for b in asked]
+              print("narration beats", len(asked), "shots asked per beat (median)", statistics.median(nshots or [0]), "valid", sum(valid), "of", sum(nshots), "with notes", sum(noted))
+              # order of the asked shots along the story
+              means = [statistics.mean(shots[i].start for i in b["shots"] if i in shots) for b in asked if any(i in shots for i in b.get("shots", []))]
+              back = sum(1 for a, c in zip(means, means[1:]) if c < a - 60)
+              print("beats whose shots jump back >60s vs previous beat", back, "of", len(means))
+              spread = [max(shots[i].start for i in b["shots"] if i in shots) - min(shots[i].start for i in b["shots"] if i in shots) for b in asked if sum(1 for i in b.get("shots", []) if i in shots) > 1]
+              print("time spread of a beat's own shots (s): median", round(statistics.median(spread or [0])), "p90", round(sorted(spread)[int(len(spread)*0.9)] if spread else 0))
+              # did the timeline use the asked shots, or fall back?
+              tl = project.get("main", [])
+              asked_set = {i for b in asked for i in b.get("shots", [])}
+              used = 0; total = 0; far = 0
+              for item in tl:
+                  for seg in item.get("segments", []):
+                      if seg.get("keep_audio"): continue
+                      total += 1
+                      start = seg.get("source_start", 0)
+                      hit = any(shots[i].start - 1 <= start <= shots[i].end + 1 for i in asked_set if i in shots)
+                      used += hit
+              print("footage cuts", total, "taken from the shots the script asked for", used)
+              # dialogue anchoring: words in beat text that match a dialogue line, time distance to beat footage
+              lines = [(l.start, set(re.findall(r"[a-z']{4,}", l.text.lower()))) for l in study.lines]
+              dists = []
+              for b in asked:
+                  pts = [shots[i].start for i in b.get("shots", []) if i in shots]
+                  words = set(re.findall(r"[a-z']{4,}", b.get("text", "").lower()))
+                  best = max(lines, key=lambda l: len(l[1] & words), default=None)
+                  if pts and best and len(best[1] & words) >= 3:
+                      dists.append(abs(statistics.mean(pts) - best[0]))
+              if dists:
+                  print("beats with a matching dialogue line", len(dists), "median distance to its footage (s)", round(statistics.median(dists)), "share over 120s", round(sum(d > 120 for d in dists) / len(dists), 2))
+          PY
