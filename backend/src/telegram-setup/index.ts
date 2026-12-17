@@ -37,6 +37,18 @@ async function setSecrets(ref: string, secrets: Record<string, string>): Promise
   });
 }
 
+/** Telegram calls are retried: a failed webhook update would leave the bot with a secret Telegram doesn't send. */
+async function withRetries<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      if (attempt >= 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const ref = projectRef();
   const botToken = requireEnv("TELEGRAM_BOT_TOKEN");
@@ -58,7 +70,7 @@ async function main(): Promise<void> {
   });
   console.log("Bot keys stored.");
 
-  await requestJson(`https://api.telegram.org/bot${botToken}/setWebhook`, {
+  await withRetries(() => requestJson(`https://api.telegram.org/bot${botToken}/setWebhook`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -68,8 +80,8 @@ async function main(): Promise<void> {
       drop_pending_updates: true,
       max_connections: 5,
     }),
-  });
-  await requestJson(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+  }));
+  await withRetries(() => requestJson(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -84,7 +96,7 @@ async function main(): Promise<void> {
         { command: "cancel", description: "Drop the current setup" },
       ],
     }),
-  });
+  }));
   const info = await requestJson<{ result: { url: string; pending_update_count: number } }>(
     `https://api.telegram.org/bot${botToken}/getWebhookInfo`,
   );
