@@ -763,6 +763,68 @@ async function creditsLine(): Promise<string> {
   return `📊 ${headline} · ${percent}% of today used (${made} made).\n${why}`;
 }
 
+interface TrendingMovie {
+  title: string;
+  year?: number | null;
+  reason: string;
+  url: string;
+}
+
+const REGION_NAMES: Record<string, string> = {
+  NG: "Nigeria",
+  US: "the US",
+  World: "worldwide",
+};
+
+/** The top movies gaining views right now, with buttons to switch the window and the region. */
+async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
+  const results = await readJson<{
+    updated: string;
+    lists: Record<string, Record<string, TrendingMovie[]>>;
+  }>(await storageAuth(), "trending/results.json").catch(() => null);
+  const movies = (results?.lists?.[span]?.[region] ?? []).filter((m) =>
+    /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{6,20}$/.test(m.url ?? ""),
+  );
+  if (!movies.length) {
+    await say(
+      "Nothing measured yet. Open Trending now in the app and tap Measure now.",
+    );
+    return;
+  }
+  const days = span === "7d" ? 7 : 3;
+  const lines = movies
+    .slice(0, 5)
+    .map(
+      (m, i) =>
+        `${i + 1}. ${String(m.title).slice(0, 80)}${m.year ? ` (${m.year})` : ""}\n   ${String(m.reason).slice(0, 90)}\n   ${m.url}`,
+    );
+  const other = (s: string, r: string, text: string) => ({
+    text,
+    callback_data: `trend:${s}:${r}`,
+  });
+  await telegram("sendMessage", {
+    chat_id: OWNER_CHAT_ID,
+    text: `🔥 Trending now in ${REGION_NAMES[region]}, last ${days} days\n\n${lines.join("\n\n")}\n\nTo recap one, send me the movie file with its title.`,
+    disable_web_page_preview: true,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          other(span, "NG", "🇳🇬 Nigeria"),
+          other(span, "US", "🇺🇸 US"),
+          other(span, "World", "🌍 World"),
+        ],
+        [
+          other(
+            span === "3d" ? "7d" : "3d",
+            region,
+            span === "3d" ? "Last 7 days" : "Last 3 days",
+          ),
+        ],
+      ],
+    },
+  });
+}
+
 async function freeUpStorage(): Promise<string> {
   await dispatch("free-storage.yml", {});
   return "Clearing finished videos from storage now (your copies here in Telegram stay). I'll report when it's done, in a few minutes.";
@@ -866,6 +928,7 @@ const ACTIONS = [
   "help",
   "resume",
   "free_storage",
+  "trending",
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
@@ -893,7 +956,8 @@ African movies suggest abeo or ezinne; for foreign movies the international voic
 narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story in the same length.
 
 You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
-below, so just answer); "suggest" asks for recent movie picks; "update" changes the setup being prepared \
+below, so just answer); "trending" shows the complete movies gaining the most YouTube views now (Nigeria, US, worldwide; 3 or 7 days), \
+use it whenever he asks what's trending or for a movie to recap; "suggest" asks for recent Hollywood releases (web picks); "update" changes the setup being prepared \
 (use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
 (finished recaps are kept, only the rest is redone); "cancel" drops the setup; "help" explains how to start; \
@@ -983,6 +1047,9 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
     case "suggest":
       await dispatch("suggest-movies.yml", {});
       break;
+    case "trending":
+      await sendTrending("3d", "NG");
+      break;
     case "resume":
       await say(await resumeLatest());
       return;
@@ -1020,7 +1087,7 @@ const HELP = [
   "",
   "For a free public-domain film, send: public domain: Night of the Living Dead",
   "/status – how your recaps are doing · /resume – continue one that stopped",
-  "/voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
+  "/trending – movies gaining the most views now · /voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
   "/suggest – movie ideas · /cancel – drop the current setup",
 ].join("\n");
 
@@ -1037,6 +1104,7 @@ async function onMessage(message: Message): Promise<void> {
   if (/^\/resume\b/i.test(text)) return say(await resumeLatest());
   if (/^\/storage\b/i.test(text)) return say(await storageLine());
   if (/^\/credits\b/i.test(text)) return say(await creditsLine());
+  if (/^\/trending\b/i.test(text)) return sendTrending("3d", "NG");
   if (/^\/freeup\b/i.test(text)) return say(await freeUpStorage());
   if (/^\/voices\b/i.test(text)) {
     const waiting = await loadDraft();
@@ -1139,6 +1207,13 @@ async function onButton(query: ButtonPress): Promise<void> {
   if (key === "cancel") {
     await clearDraft();
     return say("Dropped. Send a movie whenever you're ready.");
+  }
+  if (key === "trend") {
+    const [span, region] = value.split(":");
+    return sendTrending(
+      span === "7d" ? "7d" : "3d",
+      ["NG", "US", "World"].includes(region ?? "") ? region! : "NG",
+    );
   }
   if (key === "hear") {
     // The samples carry their own Use buttons, so the question is not asked again underneath them.

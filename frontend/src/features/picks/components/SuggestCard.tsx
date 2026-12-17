@@ -1,4 +1,5 @@
-import { Sparkles } from 'lucide-react-native';
+import { router } from 'expo-router';
+import { Flame, Sparkles } from 'lucide-react-native';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
@@ -8,7 +9,7 @@ import { errorMessage } from '@/lib/http';
 
 import { requestMoviePicks } from '../picks.api';
 
-/** Recent releases worth recapping, on request only, so the free search allowance is never spent unasked. */
+/** Ways to find a movie: what is trending on YouTube now, or recent releases sent to Telegram on request. */
 export function SuggestCard() {
   const [isBusy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
@@ -30,14 +31,14 @@ export function SuggestCard() {
     <Card className="gap-3">
       <Text variant="title">Need a movie?</Text>
       <Text variant="muted">
-        Get three recent releases people are watching now, from the last six months, each with a lesson it
-        could carry.
+        See the complete movies gaining the most views right now, in Nigeria, the US and worldwide.
       </Text>
+      <Button label="Trending now" icon={Flame} onPress={() => router.push('/trending')} />
       {message ? (
         <Text className={message.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{message.text}</Text>
       ) : null}
       <Button
-        label="Suggest movies"
+        label="Send picks to Telegram"
         icon={Sparkles}
         variant="secondary"
         onPress={() => void ask()}

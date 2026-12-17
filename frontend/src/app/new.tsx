@@ -1,5 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Film, Link2, Play } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -58,7 +58,9 @@ interface PickedFile {
 
 export default function NewRecap() {
   const addJob = useJobsStore((s) => s.add);
-  const [title, setTitle] = useState('');
+  // Coming from Trending now, the movie's title is already filled in.
+  const params = useLocalSearchParams<{ title?: string }>();
+  const [title, setTitle] = useState(typeof params.title === 'string' ? params.title.slice(0, 120) : '');
   const [kind, setKind] = useState<SourceKind>(canUploadFiles ? 'file' : 'link');
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
