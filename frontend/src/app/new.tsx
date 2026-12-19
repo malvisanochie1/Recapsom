@@ -71,6 +71,7 @@ export default function NewRecap() {
   const [recaps, setRecaps] = useState(3);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [language, setLanguage] = useState<Language>(DEFAULT_LANGUAGE);
+  const [captions, setCaptions] = useState<Language>(DEFAULT_LANGUAGE);
   const [voice, setVoice] = useState<Voice>(DEFAULT_VOICE);
   const [speed, setSpeed] = useState<number | null>(startingSpeed(DEFAULT_VOICE));
   const [progress, setProgress] = useState<number | null>(null);
@@ -242,13 +243,26 @@ export default function NewRecap() {
             value={language}
             onChange={(next) => {
               setLanguage(next);
+              setCaptions(next);
               const spoken = firstVoice(next);
               setVoice(spoken);
               setSpeed(startingSpeed(spoken));
             }}
           />
-          {language !== 'en' ? (
-            <Text variant="muted">The story, titles and captions are all written in this language.</Text>
+          <Choice<Language>
+            label="Captions in"
+            options={LANGUAGES.map((l) => ({
+              value: l.value,
+              label: l.value === language ? `${l.label} (same)` : l.label,
+            }))}
+            value={captions}
+            onChange={setCaptions}
+          />
+          {captions !== language ? (
+            <Text variant="muted">
+              The story is told in {LANGUAGES.find((l) => l.value === language)?.label}; each line is
+              translated for the captions.
+            </Text>
           ) : null}
           <Choice<Voice>
             label="Narrator voice"

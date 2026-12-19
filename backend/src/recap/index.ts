@@ -36,6 +36,7 @@ function readOptions(): string[] {
       minutes: { type: "string" },
       voice: { type: "string" },
       language: { type: "string" },
+      captions: { type: "string" },
       speed: { type: "string" },
       rerender: { type: "string" },
     },

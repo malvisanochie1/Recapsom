@@ -84,6 +84,8 @@ interface Draft {
   minutes?: number;
   voice?: string;
   language?: string;
+  /** The captions' language when it differs from the voice's; missing: the same. */
+  captions?: string;
   /** null: each voice uses its own starting speed. Missing: not chosen yet. */
   speed?: number | null;
   note?: string;
@@ -231,7 +233,9 @@ async function readNote(text: string): Promise<Partial<Draft>> {
           content:
             "Extract recap settings from the user's note. Reply with a JSON object using only the keys the note " +
             'actually states: "title" (the movie name), "recaps" (number of recaps), "minutes" (length of each ' +
-            'recap), "language" (en, hi for Hindi, es for Spanish, pt for Portuguese; only when the note names one), ' +
+            'recap), "language" (the language of the voice and story: en, hi for Hindi, es for Spanish, pt for ' +
+            'Portuguese; only when the note names one), "captions" (the captions\' language when the note asks for ' +
+            "captions in a different language than the voice, same codes), " +
             '"voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo, ezinne, madhur, swara, jorge, ' +
             'dalia, antonio, francisca, mix; abeo or ezinne when the note asks for a Nigerian voice), "speed" ' +
             "(narration speed like 1.5). Leave out anything not stated.",
@@ -253,6 +257,8 @@ async function readNote(text: string): Promise<Partial<Draft>> {
       out.minutes = Math.round(minutes);
     const language = String(parsed.language ?? "").toLowerCase();
     if (language in LANGUAGES) out.language = language;
+    const captions = String(parsed.captions ?? "").toLowerCase();
+    if (captions in LANGUAGES) out.captions = captions;
     const voice = String(parsed.voice ?? "").toLowerCase();
     if (voice in VOICES) out.voice = voice;
     const speed = Number(parsed.speed);
@@ -402,7 +408,11 @@ function summary(draft: Draft): string {
     `🎬 ${draft.title}`,
     `📼 From ${source}`,
     `🔢 ${draft.recaps} recaps, ${draft.minutes} min each (plus tall and 3-minute versions)`,
-    `🌍 ${LANGUAGES[draft.language ?? "en"]} · 🎙 ${VOICES[draft.voice ?? "andrew"]?.label}, ${speed}`,
+    `🌍 ${LANGUAGES[draft.language ?? "en"]}${
+      draft.captions && draft.captions !== (draft.language ?? "en")
+        ? `, captions in ${LANGUAGES[draft.captions]?.slice(5)}`
+        : ""
+    } · 🎙 ${VOICES[draft.voice ?? "andrew"]?.label}, ${speed}`,
     draft.note ? `📝 Note: ${draft.note}` : "",
   ]
     .filter(Boolean)
@@ -542,6 +552,9 @@ async function startJob(draft: Draft): Promise<void> {
     minutes: draft.minutes,
     voice: draft.voice,
     language: draft.language ?? "en",
+    ...(draft.captions && draft.captions !== (draft.language ?? "en")
+      ? { captions: draft.captions }
+      : {}),
     speed: draft.speed,
     note: draft.note ?? "",
     created: Date.now(),
@@ -697,6 +710,47 @@ async function jobLines(): Promise<string[]> {
 }
 
 /** Starts the most recent unfinished job again; it skips recaps already delivered and reuses saved scripts. */
+/** The latest finished recap, voiced again in another voice with the same scripts: no new writing. */
+async function revoiceLatest(voice: string | undefined): Promise<string> {
+  if (!voice || !(voice in VOICES) || voice === "mix") {
+    return "Which voice should I change it to? Send /voices to hear them, then tell me the name.";
+  }
+  const rows = await sql`
+    select job_id, title from public.bot_jobs
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  const auth = await storageAuth();
+  for (const job of rows) {
+    const status = await readJson<JobStatus>(
+      auth,
+      `jobs/${job.job_id}/status.json`,
+    );
+    if (status?.stage !== "done") continue;
+    const spec = await readJson<{
+      recaps: number;
+      minutes: number;
+      language?: string;
+    }>(auth, `jobs/${job.job_id}/job.json`);
+    if (!spec) continue;
+    const spoken = VOICES[voice]?.language;
+    if (spoken && spoken !== (spec.language ?? "en")) {
+      return `${VOICES[voice]?.label} can't speak this recap's language. Pick one of: ${voicesFor(
+        spec.language,
+      )
+        .filter(([id]) => id !== "mix")
+        .map(([, v]) => v.label)
+        .join(", ")}.`;
+    }
+    await dispatch("recap.yml", {
+      job: `revoice:${job.job_id}`,
+      recaps: String(spec.recaps),
+      minutes: String(spec.minutes),
+      voice,
+    });
+    return `Making ${job.title} again in ${VOICES[voice]?.label}'s voice, with the same scripts. It takes about 1.5 to 2 hours; the new videos arrive here.`;
+  }
+  return "I couldn't find a finished recap to change. Voice changes work on recaps started from this chat.";
+}
+
 async function resumeLatest(): Promise<string> {
   const rows = await sql`
     select job_id, title from public.bot_jobs
@@ -1029,6 +1083,7 @@ const ACTIONS = [
   "resume",
   "free_storage",
   "trending",
+  "revoice",
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
@@ -1062,8 +1117,20 @@ below, so just answer); "trending" shows the complete movies gaining the most Yo
 use it whenever he asks what's trending or for a movie to recap; "suggest" asks for recent Hollywood releases (web picks); "update" changes the setup being prepared \
 (use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
-(finished recaps are kept, only the rest is redone); "cancel" drops the setup; "help" explains how to start; \
-"none" just replies.
+(finished recaps are kept, only the rest is redone); "revoice" makes the latest finished recap again in another \
+voice (settings.voice required) keeping the same scripts, so no new writing (about 1.5 to 2 hours); "cancel" drops \
+the setup; "help" explains how to start; "none" just replies.
+
+Understand him however he writes: slang, Pidgin, typos, half sentences, several wishes in one message. Map every \
+wish to the settings and actions above. Settings for a new recap: title, recaps, minutes, language (voice and \
+story), captions (only when he wants captions in another language than the voice, e.g. Hindi voice with English \
+captions: language "hi", captions "en"), voice, speed, and noteAdd for guidance about the story itself (focus, tone, \
+characters to stress). What Recapsom cannot do: download movies itself (he sends the file or link), post to \
+social media, edit a finished video by hand, change a finished recap's story without making it again, recaps \
+longer than 30 minutes, languages other than English, Hindi, Spanish and Portuguese. When he asks for something, \
+first decide whether these actions and settings can do it. If yes, do it and say in a few words what will \
+happen. If not, say plainly that Recapsom can't do that yet and offer the closest thing it can do. Never pretend \
+something was done.
 
 Storage: the free plan holds 10 GB. When a recap stopped because storage is full, explain that simply and \
 offer to free it up, then resume.
@@ -1076,7 +1143,8 @@ person understands what happened and what to do next. Never invent progress, num
 results: use only the live status below. Only choose "start" when he clearly asks to start and the setup is \
 complete. If he asks something you cannot do, say so simply. Reply with only a JSON object: \
 {"reply": str, "action": one of the actions, "settings": {"title"?: str, "recaps"?: int, "minutes"?: int, \
-"voice"?: str, "speed"?: number or "own", "noteAdd"?: str (only real guidance for the writing, never questions)}}.`;
+"language"?: str, "captions"?: str, "voice"?: str, "speed"?: number or "own", "noteAdd"?: str (only real guidance \
+for the writing, never questions)}}.`;
 
 /** Lets the assistant read the message with the live state, and pick a reply and an action. */
 async function think(text: string, draft: Draft): Promise<Plan | null> {
@@ -1141,7 +1209,9 @@ function missing(draft: Draft): string[] {
 async function act(plan: Plan, draft: Draft): Promise<void> {
   // These actions report their own real outcome; a reply written before knowing it could contradict it.
   const reportsItself =
-    plan.action === "resume" || plan.action === "free_storage";
+    plan.action === "resume" ||
+    plan.action === "free_storage" ||
+    plan.action === "revoice";
   if (plan.reply && !reportsItself) await say(plan.reply);
   switch (plan.action) {
     case "voices":
@@ -1173,6 +1243,9 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
         await startJob(draft);
         return;
       }
+      break;
+    case "revoice":
+      await say(await revoiceLatest(plan.settings.voice));
       break;
     case "update": {
       const { noteAdd, ...settings } = plan.settings;

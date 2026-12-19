@@ -35,6 +35,8 @@ export async function createJob(input: {
   minutes: number;
   voice: Voice;
   language: Language;
+  /** The captions' language when it differs from the voice's. */
+  captions?: Language;
   /** null lets each voice use its own starting speed. */
   speed: number | null;
   year?: number;

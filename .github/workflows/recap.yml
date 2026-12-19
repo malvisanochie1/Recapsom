@@ -27,6 +27,11 @@ on:
         required: false
         default: ""
         type: string
+      captions:
+        description: Language of the captions when different from the voice (en, hi, es or pt); blank keeps the job's choice
+        required: false
+        default: ""
+        type: string
       speed:
         description: Narration speed from 1.0 to 2.0 (default 1.5); blank keeps the job's choice
         required: false
@@ -100,5 +105,6 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           VOICE: ${{ inputs.voice }}
           LANGUAGE: ${{ inputs.language }}
+          CAPTIONS: ${{ inputs.captions }}
           SPEED: ${{ inputs.speed }}
-        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" --voice "$VOICE" --language "$LANGUAGE" --speed "$SPEED"
+        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" --voice "$VOICE" --language "$LANGUAGE" --captions "$CAPTIONS" --speed "$SPEED"
