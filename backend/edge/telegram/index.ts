@@ -903,6 +903,7 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
       inline_keyboard: [
         [
           other(span, "NG", "🇳🇬 Nigeria"),
+          other(span, "IN", "🇮🇳 India"),
           other(span, "US", "🇺🇸 US"),
           other(span, "World", "🌍 World"),
         ],
@@ -1057,7 +1058,7 @@ recap, titles and captions are written and spoken in it; suggest Hindi for India
 narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story in the same length.
 
 You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
-below, so just answer); "trending" shows the complete movies gaining the most YouTube views now (Nigeria, US, worldwide; 3 or 7 days), \
+below, so just answer); "trending" shows the complete movies gaining the most YouTube views now (Nigeria, India, US, worldwide; 3 or 7 days), \
 use it whenever he asks what's trending or for a movie to recap; "suggest" asks for recent Hollywood releases (web picks); "update" changes the setup being prepared \
 (use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
@@ -1320,7 +1321,7 @@ async function onButton(query: ButtonPress): Promise<void> {
     const [span, region] = value.split(":");
     return sendTrending(
       span === "7d" ? "7d" : "3d",
-      ["NG", "US", "World"].includes(region ?? "") ? region! : "NG",
+      ["NG", "IN", "US", "World"].includes(region ?? "") ? region! : "NG",
     );
   }
   if (key === "hear") {

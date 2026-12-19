@@ -6,7 +6,7 @@ import { loadValues } from '@/features/setup/keys.store';
 import { readJson } from '@/features/storage/b2.api';
 
 export type Window = '3d' | '7d';
-export type Region = 'NG' | 'US' | 'World';
+export type Region = 'NG' | 'IN' | 'US' | 'World';
 
 export interface TrendingMovie {
   title: string;

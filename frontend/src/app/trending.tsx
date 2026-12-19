@@ -29,6 +29,7 @@ const WINDOWS: { value: Window; label: string }[] = [
 ];
 const REGIONS: { value: Region; label: string }[] = [
   { value: 'NG', label: 'Nigeria' },
+  { value: 'IN', label: 'India' },
   { value: 'US', label: 'US' },
   { value: 'World', label: 'World' },
 ];
