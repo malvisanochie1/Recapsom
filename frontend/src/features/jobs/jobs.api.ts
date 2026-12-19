@@ -7,7 +7,7 @@ import { readJson, signIn, writeJson, type B2Session } from '@/features/storage/
 import { randomId } from '@/lib/random';
 
 import type { JobStatus } from './jobs.types';
-import type { Voice } from './narration';
+import type { Language, Voice } from './narration';
 
 export type MovieSource = { type: 'b2'; name: string } | { type: 'url'; url: string };
 
@@ -34,6 +34,7 @@ export async function createJob(input: {
   recaps: number;
   minutes: number;
   voice: Voice;
+  language: Language;
   /** null lets each voice use its own starting speed. */
   speed: number | null;
   year?: number;

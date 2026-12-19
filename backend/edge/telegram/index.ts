@@ -24,19 +24,47 @@ const sql = postgres(env("SUPABASE_DB_URL"), {
   idle_timeout: 5,
 });
 
-const VOICES: Record<string, { label: string; speed: number | null }> = {
-  andrew: { label: "Andrew", speed: 1.4 },
-  brian: { label: "Brian", speed: 1.3 },
-  christopher: { label: "Christopher", speed: 1.5 },
-  guy: { label: "Guy", speed: 1.4 },
-  steffan: { label: "Steffan", speed: 1.5 },
-  ryan: { label: "Ryan (UK)", speed: 1.5 },
-  ava: { label: "Ava", speed: 1.5 },
-  emma: { label: "Emma", speed: 1.3 },
-  abeo: { label: "🇳🇬 Abeo", speed: 1.4 },
-  ezinne: { label: "🇳🇬 Ezinne", speed: 1.6 },
-  mix: { label: "Mix (a different voice per recap)", speed: null },
+const LANGUAGES: Record<string, string> = {
+  en: "🇬🇧 English",
+  hi: "🇮🇳 Hindi",
+  es: "🇪🇸 Spanish",
+  pt: "🇧🇷 Portuguese",
 };
+const VOICES: Record<
+  string,
+  { label: string; speed: number | null; language: string | null }
+> = {
+  andrew: { label: "Andrew", speed: 1.4, language: "en" },
+  brian: { label: "Brian", speed: 1.3, language: "en" },
+  christopher: { label: "Christopher", speed: 1.5, language: "en" },
+  guy: { label: "Guy", speed: 1.4, language: "en" },
+  steffan: { label: "Steffan", speed: 1.5, language: "en" },
+  ryan: { label: "Ryan (UK)", speed: 1.5, language: "en" },
+  ava: { label: "Ava", speed: 1.5, language: "en" },
+  emma: { label: "Emma", speed: 1.3, language: "en" },
+  abeo: { label: "🇳🇬 Abeo", speed: 1.4, language: "en" },
+  ezinne: { label: "🇳🇬 Ezinne", speed: 1.6, language: "en" },
+  madhur: { label: "Madhur", speed: 1.3, language: "hi" },
+  swara: { label: "Swara", speed: 1.3, language: "hi" },
+  jorge: { label: "Jorge", speed: 1.3, language: "es" },
+  dalia: { label: "Dalia", speed: 1.3, language: "es" },
+  antonio: { label: "Antonio", speed: 1.3, language: "pt" },
+  francisca: { label: "Francisca", speed: 1.1, language: "pt" },
+  mix: {
+    label: "Mix (a different voice per recap)",
+    speed: null,
+    language: null,
+  },
+};
+
+/** The voices that can speak a language, Mix last. */
+function voicesFor(
+  language: string | undefined,
+): [string, (typeof VOICES)[string]][] {
+  return Object.entries(VOICES).filter(
+    ([, v]) => v.language === (language ?? "en") || v.language === null,
+  );
+}
 const RECAPS = [2, 3, 4];
 const MINUTES = [10, 12, 15, 20, 25, 30];
 const SPEEDS = [1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2.0];
@@ -55,6 +83,7 @@ interface Draft {
   recaps?: number;
   minutes?: number;
   voice?: string;
+  language?: string;
   /** null: each voice uses its own starting speed. Missing: not chosen yet. */
   speed?: number | null;
   note?: string;
@@ -202,7 +231,9 @@ async function readNote(text: string): Promise<Partial<Draft>> {
           content:
             "Extract recap settings from the user's note. Reply with a JSON object using only the keys the note " +
             'actually states: "title" (the movie name), "recaps" (number of recaps), "minutes" (length of each ' +
-            'recap), "voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo, ezinne, mix; abeo or ezinne when the note asks for a Nigerian voice), "speed" ' +
+            'recap), "language" (en, hi for Hindi, es for Spanish, pt for Portuguese; only when the note names one), ' +
+            '"voice" (one of andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo, ezinne, madhur, swara, jorge, ' +
+            'dalia, antonio, francisca, mix; abeo or ezinne when the note asks for a Nigerian voice), "speed" ' +
             "(narration speed like 1.5). Leave out anything not stated.",
         },
         { role: "user", content: text.slice(0, 600) },
@@ -220,6 +251,8 @@ async function readNote(text: string): Promise<Partial<Draft>> {
     const minutes = Number(parsed.minutes);
     if (Number.isFinite(minutes) && minutes >= 3 && minutes <= 30)
       out.minutes = Math.round(minutes);
+    const language = String(parsed.language ?? "").toLowerCase();
+    if (language in LANGUAGES) out.language = language;
     const voice = String(parsed.voice ?? "").toLowerCase();
     if (voice in VOICES) out.voice = voice;
     const speed = Number(parsed.speed);
@@ -237,6 +270,10 @@ function merge(draft: Draft, found: Partial<Draft>, note: string): Draft {
   if (words)
     next.note = [draft.note, words].filter(Boolean).join(" ").slice(0, 500);
   if (next.voice === "mix") next.speed = null;
+  // A voice that can't speak the chosen language is asked again.
+  const spoken = next.voice ? VOICES[next.voice]?.language : undefined;
+  if (next.language && spoken && spoken !== next.language) delete next.voice;
+  if (!next.language && spoken) next.language = spoken;
   return next;
 }
 
@@ -298,13 +335,27 @@ async function askNext(draft: Draft): Promise<void> {
     );
     return;
   }
+  if (!draft.language) {
+    await say("Which language should the recap be in?", [
+      ...rows(
+        Object.entries(LANGUAGES).map(([id, label]) => ({
+          text: label,
+          callback_data: `language:${id}`,
+        })),
+        2,
+      ),
+    ]);
+    return;
+  }
   if (!draft.voice) {
     await say(
-      "Which voice? For Nigerian and African movies, the 🇳🇬 voices have a Nigerian accent.",
+      draft.language === "en"
+        ? "Which voice? For Nigerian and African movies, the 🇳🇬 voices have a Nigerian accent."
+        : "Which voice?",
       [
         [{ text: "🔊 Hear each voice, then pick", callback_data: "hear" }],
         ...rows(
-          Object.entries(VOICES).map(([id, v]) => ({
+          voicesFor(draft.language).map(([id, v]) => ({
             text: v.label,
             callback_data: `voice:${id}`,
           })),
@@ -351,7 +402,7 @@ function summary(draft: Draft): string {
     `🎬 ${draft.title}`,
     `📼 From ${source}`,
     `🔢 ${draft.recaps} recaps, ${draft.minutes} min each (plus tall and 3-minute versions)`,
-    `🎙 ${VOICES[draft.voice ?? "andrew"]?.label}, ${speed}`,
+    `🌍 ${LANGUAGES[draft.language ?? "en"]} · 🎙 ${VOICES[draft.voice ?? "andrew"]?.label}, ${speed}`,
     draft.note ? `📝 Note: ${draft.note}` : "",
   ]
     .filter(Boolean)
@@ -490,6 +541,7 @@ async function startJob(draft: Draft): Promise<void> {
     recaps: draft.recaps,
     minutes: draft.minutes,
     voice: draft.voice,
+    language: draft.language ?? "en",
     speed: draft.speed,
     note: draft.note ?? "",
     created: Date.now(),
@@ -898,13 +950,17 @@ const SAMPLE_BASE = () =>
  * Plays each voice reading the same line at its starting speed, exactly as a recap sounds. When a recap is
  * being set up, each sample carries a button that picks that voice.
  */
-async function sendVoiceSamples(canPick = false): Promise<void> {
+async function sendVoiceSamples(
+  canPick = false,
+  language?: string,
+): Promise<void> {
   await say(
     canPick
       ? "Here's each voice reading the same line, as it sounds in a recap. Tap Use under the one you like."
       : "Here's each voice reading the same line, as it sounds in a recap:",
   );
-  for (const [id, voice] of Object.entries(VOICES)) {
+  const voices = language ? voicesFor(language) : Object.entries(VOICES);
+  for (const [id, voice] of voices) {
     if (id === "mix") continue;
     const name = voice.label.replace("🇳🇬 ", "");
     await telegram("sendAudio", {
@@ -913,7 +969,9 @@ async function sendVoiceSamples(canPick = false): Promise<void> {
       title: name,
       performer: voice.label.startsWith("🇳🇬")
         ? `Nigerian accent, ${voice.speed}x`
-        : `${voice.speed}x`,
+        : voice.language && voice.language !== "en"
+          ? `${LANGUAGES[voice.language]?.slice(5) ?? ""}, ${voice.speed}x`
+          : `${voice.speed}x`,
       ...(canPick
         ? {
             reply_markup: {
@@ -993,7 +1051,9 @@ Settings: recaps per movie 1 to 5 (usual 3); length per recap 3 to 30 minutes (d
 the final length); voices: andrew (starts at 1.4x), brian (1.3x), christopher (1.5x), guy (1.4x), steffan \
 (1.5x), ryan (British, 1.5x), ava (female, 1.5x), emma (female, 1.3x), abeo (Nigerian accent, male, 1.4x), \
 ezinne (Nigerian accent, female, 1.6x), mix (a different international voice per recap). For Nigerian and other \
-African movies suggest abeo or ezinne; for foreign movies the international voices; \
+African movies suggest abeo or ezinne; for foreign movies the international voices. Language of the recap: \
+English, Hindi (voices madhur, swara), Spanish (jorge, dalia) or Portuguese (antonio, francisca); the whole \
+recap, titles and captions are written and spoken in it; suggest Hindi for Indian movies; \
 narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story in the same length.
 
 You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
@@ -1070,6 +1130,7 @@ function missing(draft: Draft): string[] {
     !draft.title && "movie name",
     !draft.recaps && "number of recaps",
     !draft.minutes && "length",
+    !draft.language && "language",
     !draft.voice && "voice",
     draft.speed === undefined && "speed",
   ].filter((item): item is string => Boolean(item));
@@ -1083,7 +1144,10 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
   if (plan.reply && !reportsItself) await say(plan.reply);
   switch (plan.action) {
     case "voices":
-      await sendVoiceSamples(Boolean(draft.source && !draft.voice));
+      await sendVoiceSamples(
+        Boolean(draft.source && !draft.voice),
+        draft.language,
+      );
       break;
     case "suggest":
       await dispatch("suggest-movies.yml", {});
@@ -1149,7 +1213,10 @@ async function onMessage(message: Message): Promise<void> {
   if (/^\/freeup\b/i.test(text)) return say(await freeUpStorage());
   if (/^\/voices\b/i.test(text)) {
     const waiting = await loadDraft();
-    return sendVoiceSamples(Boolean(waiting?.source && !waiting.voice));
+    return sendVoiceSamples(
+      Boolean(waiting?.source && !waiting.voice),
+      waiting?.language,
+    );
   }
   if (/^\/suggest\b/i.test(text)) {
     await dispatch("suggest-movies.yml", {});
@@ -1258,7 +1325,10 @@ async function onButton(query: ButtonPress): Promise<void> {
   }
   if (key === "hear") {
     // The samples carry their own Use buttons, so the question is not asked again underneath them.
-    return sendVoiceSamples(Boolean(draft.source && !draft.voice));
+    return sendVoiceSamples(
+      Boolean(draft.source && !draft.voice),
+      draft.language,
+    );
   }
   if (!draft.source) return say(HELP);
   if (key === "start") {
@@ -1283,8 +1353,18 @@ async function onButton(query: ButtonPress): Promise<void> {
     draft.recaps = Number(value);
   } else if (key === "minutes" && MINUTES.includes(Number(value))) {
     draft.minutes = Number(value);
+  } else if (key === "language" && value in LANGUAGES) {
+    draft.language = value;
+    if (
+      draft.voice &&
+      VOICES[draft.voice]?.language &&
+      VOICES[draft.voice]?.language !== value
+    )
+      delete draft.voice;
   } else if (key === "voice" && value in VOICES) {
     draft.voice = value;
+    if (VOICES[value]?.language)
+      draft.language = VOICES[value]?.language ?? draft.language;
     if (value === "mix") draft.speed = null;
   } else if (key === "speed") {
     draft.speed =

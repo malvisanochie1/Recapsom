@@ -18,6 +18,12 @@ const SAMPLES: Record<Exclude<Voice, 'mix'>, number> = {
   emma: require('../../../../assets/voices/emma.mp3'),
   abeo: require('../../../../assets/voices/abeo.mp3'),
   ezinne: require('../../../../assets/voices/ezinne.mp3'),
+  madhur: require('../../../../assets/voices/madhur.mp3'),
+  swara: require('../../../../assets/voices/swara.mp3'),
+  jorge: require('../../../../assets/voices/jorge.mp3'),
+  dalia: require('../../../../assets/voices/dalia.mp3'),
+  antonio: require('../../../../assets/voices/antonio.mp3'),
+  francisca: require('../../../../assets/voices/francisca.mp3'),
 };
 
 interface Props {

@@ -18,7 +18,12 @@ on:
         default: ""
         type: string
       voice:
-        description: Voice (andrew, brian, christopher, guy, steffan, ryan, ava, emma, abeo or ezinne (Nigerian), or mix); blank keeps the job's choice
+        description: Voice (English andrew…ezinne; Hindi madhur, swara; Spanish jorge, dalia; Portuguese antonio, francisca; or mix); blank keeps the job's choice
+        required: false
+        default: ""
+        type: string
+      language:
+        description: Language of the recap (en, hi, es or pt); blank keeps the job's choice
         required: false
         default: ""
         type: string
@@ -94,5 +99,6 @@ jobs:
           RECAPS: ${{ inputs.recaps }}
           MINUTES: ${{ inputs.minutes }}
           VOICE: ${{ inputs.voice }}
+          LANGUAGE: ${{ inputs.language }}
           SPEED: ${{ inputs.speed }}
-        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" --voice "$VOICE" --speed "$SPEED"
+        run: npm run --silent recap -- --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" --voice "$VOICE" --language "$LANGUAGE" --speed "$SPEED"

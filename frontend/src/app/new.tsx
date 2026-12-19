@@ -27,8 +27,12 @@ import {
   MAX_SPEED,
   MIN_SPEED,
   SPEED_STEP,
+  DEFAULT_LANGUAGE,
+  firstVoice,
+  LANGUAGES,
   startingSpeed,
-  VOICES,
+  voicesFor,
+  type Language,
   type Voice,
 } from '@/features/jobs/narration';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
@@ -66,6 +70,7 @@ export default function NewRecap() {
   const [file, setFile] = useState<PickedFile | null>(null);
   const [recaps, setRecaps] = useState(3);
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
+  const [language, setLanguage] = useState<Language>(DEFAULT_LANGUAGE);
   const [voice, setVoice] = useState<Voice>(DEFAULT_VOICE);
   const [speed, setSpeed] = useState<number | null>(startingSpeed(DEFAULT_VOICE));
   const [progress, setProgress] = useState<number | null>(null);
@@ -112,7 +117,15 @@ export default function NewRecap() {
         if (!/^https:\/\/\S+$/.test(url)) throw new Error('Paste a direct https link to the movie file.');
         source = { type: 'url', url };
       }
-      const id = await createJob({ title: name.slice(0, 120), source, recaps, minutes, voice, speed });
+      const id = await createJob({
+        title: name.slice(0, 120),
+        source,
+        recaps,
+        minutes,
+        voice,
+        language,
+        speed,
+      });
       const entry = { id, title: name.slice(0, 120), createdAt: Date.now(), recaps };
       addJob(entry);
       void saveJob(entry).catch(() => undefined);
@@ -223,9 +236,23 @@ export default function NewRecap() {
       </Appear>
       <Appear step={3}>
         <Card className="gap-5">
+          <Choice<Language>
+            label="Language of the recap"
+            options={LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
+            value={language}
+            onChange={(next) => {
+              setLanguage(next);
+              const spoken = firstVoice(next);
+              setVoice(spoken);
+              setSpeed(startingSpeed(spoken));
+            }}
+          />
+          {language !== 'en' ? (
+            <Text variant="muted">The story, titles and captions are all written in this language.</Text>
+          ) : null}
           <Choice<Voice>
             label="Narrator voice"
-            options={VOICES.map((v) => ({ value: v.value, label: v.label }))}
+            options={voicesFor(language).map((v) => ({ value: v.value, label: v.label }))}
             value={voice}
             onChange={(next) => {
               setVoice(next);
@@ -233,7 +260,7 @@ export default function NewRecap() {
             }}
           />
           {voice === 'mix' ? (
-            <Text variant="muted">Each recap in this job gets a different voice.</Text>
+            <Text variant="muted">Each recap in this job gets a different voice in this language.</Text>
           ) : null}
           {speed === null ? (
             <Text variant="muted">
