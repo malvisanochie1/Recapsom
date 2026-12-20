@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send } from 'lucide-react-native';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { View } from 'react-native';
 
@@ -12,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
+import { latestRecapRun } from '@/features/github/github.api';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, storage } from '@/features/jobs/jobs.api';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
@@ -20,6 +22,8 @@ import type { RecapResult, Stage } from '@/features/jobs/jobs.types';
 import { useJobStatus } from '@/features/jobs/use-job-status';
 import { PostSheet } from '@/features/posting/components/PostSheet';
 import { caption } from '@/features/posting/platforms';
+import { parseRepo } from '@/features/setup/checks';
+import { loadValues } from '@/features/setup/keys.store';
 import { switchOffLink } from '@/features/storage/links';
 import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
@@ -211,6 +215,9 @@ export default function JobScreen() {
           ) : (
             <Progress stage={stage} />
           )}
+          {stage === 'queued' && job ? (
+            <NotStarted id={id} createdAt={job.createdAt} onRestarted={() => void refetch()} />
+          ) : null}
           {isError ? <Button label="Try again" variant="secondary" onPress={() => void refetch()} /> : null}
           {stage !== 'done' && stage !== 'failed' ? (
             <Text variant="muted">
@@ -258,6 +265,76 @@ function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; on
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
       <Button label="Resume" onPress={() => void resume()} loading={isBusy} />
       <Text variant="muted">Recaps already finished are kept; it continues with the rest.</Text>
+    </View>
+  );
+}
+
+// GitHub normally picks a job up within a few minutes; after this long, something is in the way.
+const START_GRACE_MS = 8 * 60_000;
+
+/** When a recap still hasn't started after a while: what GitHub says happened, and a way forward. */
+function NotStarted({
+  id,
+  createdAt,
+  onRestarted,
+}: {
+  id: string;
+  createdAt: number;
+  onRestarted: () => void;
+}) {
+  const isLate = Date.now() - createdAt > START_GRACE_MS;
+  const [isBusy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { data } = useQuery({
+    queryKey: ['studio-run', id],
+    enabled: isLate,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const values = await loadValues();
+      const repo = parseRepo(values.githubRepo);
+      if (!repo || !values.githubToken) return { repo: null, run: null };
+      return { repo, run: await latestRecapRun(values.githubToken, repo, createdAt) };
+    },
+  });
+  if (!isLate || !data) return null;
+
+  const { run, repo } = data;
+  const actions = repo ? `https://github.com/${repo.owner}/${repo.name}/actions` : null;
+  const message = !run
+    ? 'GitHub never started this recap. On a new GitHub account, Actions can be switched off at first: open your studio’s Actions page, tap the green button to enable it if you see one, then start again.'
+    : run.status === 'completed'
+      ? 'It stopped on GitHub before it could begin. Start again; if it stops again, open the details and send me a screenshot.'
+      : 'GitHub has it in line and will start it soon. Nothing to do yet.';
+
+  const restart = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await resumeJob(id);
+      onRestarted();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View className="gap-3">
+      <Text className={run && run.status !== 'completed' ? 'text-gold' : 'text-danger'}>{message}</Text>
+      {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+      {!run || run.status === 'completed' ? (
+        <>
+          {actions ? (
+            <Button
+              label={run ? 'Open the details' : 'Open Actions on GitHub'}
+              variant="secondary"
+              onPress={() => void WebBrowser.openBrowserAsync(run?.url ?? actions)}
+            />
+          ) : null}
+          <Button label="Start again" onPress={() => void restart()} loading={isBusy} />
+        </>
+      ) : null}
     </View>
   );
 }

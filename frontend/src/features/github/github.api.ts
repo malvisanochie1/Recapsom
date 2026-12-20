@@ -67,6 +67,31 @@ export async function startRecapJob(
   );
 }
 
+export interface StudioRun {
+  status: 'queued' | 'in_progress' | 'completed' | string;
+  conclusion: string | null;
+  createdAt: number;
+  url: string;
+}
+
+/** The newest recap run GitHub has in the studio since the given moment, or null when none started. */
+export async function latestRecapRun(token: string, repo: Repo, since: number): Promise<StudioRun | null> {
+  const reply = await requestJson<{
+    workflow_runs: { status: string; conclusion: string | null; created_at: string; html_url: string }[];
+  }>(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/runs?per_page=5`, {
+    headers: headers(token),
+  });
+  const run = reply.workflow_runs
+    .map((r) => ({
+      status: r.status,
+      conclusion: r.conclusion,
+      createdAt: Date.parse(r.created_at),
+      url: r.html_url,
+    }))
+    .find((r) => r.createdAt >= since - 60_000);
+  return run ?? null;
+}
+
 /** True when the repository already has a job workflow (the owner's does; a new friend's does not). */
 export async function hasStudioWorkflow(token: string, repo: Repo): Promise<boolean> {
   for (const workflow of STUDIO_WORKFLOWS) {

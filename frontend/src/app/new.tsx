@@ -40,6 +40,18 @@ import { errorMessage } from '@/lib/http';
 
 type SourceKind = 'file' | 'link';
 
+// Sites whose links open a web page around the video, never the file itself.
+const PAGE_SITES =
+  /(^|\.)(youtube\.com|youtu\.be|tiktok\.com|facebook\.com|fb\.watch|instagram\.com|x\.com|twitter\.com|netflix\.com|primevideo\.com)$/i;
+
+function isPageLink(url: string): boolean {
+  try {
+    return PAGE_SITES.test(new URL(url).hostname);
+  } catch {
+    return true;
+  }
+}
+
 function storyNote(minutes: number, speed: number | null): string {
   if (speed === null) return " The story is written to fit each voice's speed.";
   if (speed === 1) return '';
@@ -127,6 +139,11 @@ export default function NewRecap() {
       } else {
         const url = link.trim();
         if (!/^https:\/\/\S+$/.test(url)) throw new Error('Paste a direct https link to the movie file.');
+        if (isPageLink(url)) {
+          throw new Error(
+            'That is a video page, not the movie file, so it can’t be used. Download the movie, then add the file instead.',
+          );
+        }
         source = { type: 'url', url };
       }
       const id = await createJob({
