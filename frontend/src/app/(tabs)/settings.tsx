@@ -13,6 +13,7 @@ import { currentEmail, logOut } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
 import { StorageCard } from '@/features/storage/components/StorageCard';
+import { TelegramCard } from '@/features/telegram/components/TelegramCard';
 import { palette } from '@/theme';
 
 export default function Settings() {
@@ -58,6 +59,10 @@ export default function Settings() {
       </Appear>
       <Appear step={1}>
         <StorageCard />
+      </Appear>
+
+      <Appear step={1}>
+        <TelegramCard />
       </Appear>
 
       <Appear step={1}>

@@ -55,6 +55,40 @@ export async function createJob(input: {
   return id;
 }
 
+/**
+ * Makes a finished recap again in another voice: a new job that reuses the same lessons and scripts, so
+ * nothing is written again. Returns the new job's id.
+ */
+export async function revoiceJob(id: string, voice: Voice): Promise<string> {
+  const session = await storage();
+  const original = await readJson<Record<string, unknown> & { recaps: number; minutes: number }>(
+    session,
+    `jobs/${id}/job.json`,
+  );
+  if (!original) throw new Error('This recap’s settings are missing, so its voice can’t be changed.');
+  const values = await loadValues();
+  const repo = parseRepo(values.githubRepo);
+  if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
+  const next = randomId(24);
+  await writeJson(session, `jobs/${next}/job.json`, {
+    ...original,
+    voice,
+    speed: null,
+    revoiceOf: id,
+    created: Date.now(),
+  });
+  await writeJson(session, `jobs/${next}/status.json`, {
+    stage: 'queued',
+    updated: Math.floor(Date.now() / 1000),
+  });
+  await startRecapJob(values.githubToken, repo, {
+    job: next,
+    recaps: original.recaps,
+    minutes: original.minutes,
+  });
+  return next;
+}
+
 /** The account database first (free to read); storage as the fallback for older jobs and friends' studios. */
 export async function fetchStatus(id: string): Promise<JobStatus | null> {
   if (hasAccounts) {

@@ -1,5 +1,5 @@
 import type { BottomTabBarProps } from 'expo-router/tabs';
-import { Clapperboard, Settings, type LucideIcon } from 'lucide-react-native';
+import { Clapperboard, MessageCircle, Settings, type LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
@@ -9,10 +9,14 @@ import { Text } from '@/components/ui/Text';
 import { cn } from '@/lib/cn';
 import { motion, palette } from '@/theme';
 
-const ICONS: Record<string, LucideIcon> = { index: Clapperboard, settings: Settings };
-const LABELS: Record<string, string> = { index: 'Studio', settings: 'Settings' };
+const ICONS: Record<string, LucideIcon> = {
+  index: Clapperboard,
+  assistant: MessageCircle,
+  settings: Settings,
+};
+const LABELS: Record<string, string> = { index: 'Studio', assistant: 'Assistant', settings: 'Settings' };
 
-/** Two tabs with a gold pill that glides between them. */
+/** The tabs, with a gold pill that glides between them. */
 export function TabBar({ state, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const [width, setWidth] = useState(0);

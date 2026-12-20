@@ -35,6 +35,8 @@ interface Props {
   onToggle: () => void;
   onChange: (key: string, value: string) => void;
   onVerified: (isVerified: boolean) => void;
+  /** Hides the skip button (for example in Settings, where nothing is being finished). */
+  canSkip?: boolean;
 }
 
 /** Telegram links open the Telegram app; everything else opens in the in-app browser. */
@@ -57,6 +59,7 @@ export function StepCard({
   onToggle,
   onChange,
   onVerified,
+  canSkip = true,
 }: Props) {
   const [isChecking, setChecking] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
@@ -241,7 +244,7 @@ export function StepCard({
               {message.text}
             </Text>
           ) : null}
-          {step.optional && !isVerified && !isChecking ? (
+          {canSkip && step.optional && !isVerified && !isChecking ? (
             <Button
               label="Skip for now"
               variant="ghost"

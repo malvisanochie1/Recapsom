@@ -1,0 +1,184 @@
+import { fetchStatus, resumeJob, revoiceJob } from '@/features/jobs/jobs.api';
+import { useJobsStore } from '@/features/jobs/jobs.store';
+import { STAGE_LABELS, type JobStatus } from '@/features/jobs/jobs.types';
+import { LANGUAGES, VOICES, voicesFor, type Language, type Voice } from '@/features/jobs/narration';
+import { loadValues } from '@/features/setup/keys.store';
+import { fetchTrending, type Region } from '@/features/trending/trending.api';
+import { fetchCredits } from '@/features/usage/credits.api';
+import { errorMessage } from '@/lib/http';
+
+import type { ChatButton, ChatMessage } from './assistant.store';
+import type { Plan } from './brain';
+
+type Reply = Omit<ChatMessage, 'id' | 'at' | 'from'>;
+
+const RECENT = 5;
+
+interface Recent {
+  id: string;
+  title: string;
+  status: JobStatus | null;
+}
+
+async function recentJobs(): Promise<Recent[]> {
+  const jobs = useJobsStore.getState().jobs.slice(0, RECENT);
+  return Promise.all(
+    jobs.map(async (job) => ({
+      id: job.id,
+      title: job.title,
+      status: await fetchStatus(job.id).catch(() => null),
+    })),
+  );
+}
+
+function describe(job: Recent): string {
+  const stage = job.status?.stage;
+  if (!stage) return `${job.title}: no news yet`;
+  const part =
+    stage === 'making' && job.status?.recap ? ` (recap ${job.status.recap} of ${job.status.of})` : '';
+  return `${job.title}: ${STAGE_LABELS[stage]}${part}`;
+}
+
+/** What the assistant knows before it answers: the latest recaps and today's room, in a few lines. */
+export async function liveState(): Promise<string> {
+  const [jobs, credits, values] = await Promise.all([
+    recentJobs().catch(() => [] as Recent[]),
+    fetchCredits().catch(() => null),
+    loadValues(),
+  ]);
+  return [
+    jobs.length ? `Latest recaps:\n${jobs.map((job) => `- ${describe(job)}`).join('\n')}` : 'No recaps yet.',
+    credits
+      ? `Today: ${credits.made} made, ${credits.left} more fit (${Math.round(credits.usedShare * 100)}% used).`
+      : 'Credits unknown.',
+    `Telegram: ${values.telegramToken && values.telegramChatId ? 'connected' : 'not connected (optional)'}.`,
+  ].join('\n');
+}
+
+const isLanguage = (value?: string): value is Language => LANGUAGES.some((l) => l.value === value);
+
+/** Carries out the plan the brain chose and returns what to show under its reply. */
+export async function act(plan: Plan): Promise<Reply> {
+  const { reply, settings } = plan;
+  try {
+    switch (plan.action) {
+      case 'new_recap': {
+        const params: Record<string, string> = {};
+        for (const [key, value] of Object.entries(settings)) {
+          if (value !== undefined && key !== 'region' && key !== 'days') params[key] = String(value);
+        }
+        return {
+          text: reply,
+          buttons: [{ label: 'Open New recap', route: '/new', params }],
+        };
+      }
+      case 'status': {
+        const jobs = await recentJobs();
+        if (!jobs.length)
+          return { text: 'You have no recaps yet.', buttons: [{ label: 'Make one', route: '/new' }] };
+        return {
+          text: `${reply}\n\n${jobs.map(describe).join('\n')}`.trim(),
+          buttons: jobs
+            .slice(0, 3)
+            .map((job) => ({ label: job.title.slice(0, 28), route: `/job/${job.id}` })),
+        };
+      }
+      case 'credits': {
+        const credits = await fetchCredits();
+        const reset = credits.resetsAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        return {
+          text:
+            `${Math.round(credits.usedShare * 100)}% of today's room used. ` +
+            `${credits.made} made today, ${credits.left} more fit. It refills at ${reset}.`,
+        };
+      }
+      case 'trending': {
+        const region: Region =
+          (['NG', 'IN', 'US', 'World'] as const).find((r) => r === settings.region) ?? 'World';
+        const results = await fetchTrending();
+        const list = results?.lists[settings.days === 7 ? '7d' : '3d']?.[region] ?? [];
+        if (!list.length) {
+          return {
+            text: 'No trending list yet. Open Trending and tap refresh; it takes about two minutes.',
+            buttons: [{ label: 'Open Trending', route: '/trending' }],
+          };
+        }
+        const top = list
+          .slice(0, 5)
+          .map((movie, index) => `${index + 1}. ${movie.title} (+${movie.gained.toLocaleString()} views)`);
+        return {
+          text: `${reply}\n\n${top.join('\n')}`.trim(),
+          buttons: [
+            { label: 'Open Trending', route: '/trending' },
+            {
+              label: `Recap ${list[0]?.title.slice(0, 20)}`,
+              route: '/new',
+              params: { title: list[0]?.title ?? '' },
+            },
+          ],
+        };
+      }
+      case 'free_storage':
+        // Deleting videos is never done straight from chat: it is confirmed on the Storage card.
+        return {
+          text: 'This deletes all finished videos from storage, so download any you want to keep first. Confirm it in Settings, Storage.',
+          buttons: [{ label: 'Open Storage', route: '/settings' }],
+        };
+      case 'resume': {
+        const stopped = (await recentJobs()).find((job) => job.status?.stage === 'failed');
+        if (!stopped) return { text: 'Nothing has stopped. All your recent recaps are fine.' };
+        await resumeJob(stopped.id);
+        return {
+          text: `Continuing ${stopped.title}. Finished parts are kept.`,
+          buttons: [{ label: 'Watch progress', route: `/job/${stopped.id}` }],
+        };
+      }
+      case 'revoice': {
+        const done = (await recentJobs()).find((job) => job.status?.stage === 'done');
+        if (!done) return { text: 'There is no finished recap to change the voice of yet.' };
+        const voice = VOICES.find((v) => v.value === settings.voice && v.value !== 'mix');
+        if (!voice) {
+          return {
+            text: 'Which voice should it use? Listen to them first, then tell me the name.',
+            buttons: [{ label: 'Play the voices', say: 'Play the voices' }],
+          };
+        }
+        const id = await revoiceJob(done.id, voice.value as Voice);
+        useJobsStore.getState().add({
+          id,
+          title: `${done.title} (${voice.label})`,
+          createdAt: Date.now(),
+          recaps: done.status?.results?.length ?? 1,
+        });
+        return {
+          text: `Making ${done.title} again in ${voice.label}'s voice. Same story, nothing rewritten.`,
+          buttons: [{ label: 'Watch progress', route: `/job/${id}` }],
+        };
+      }
+      case 'voices': {
+        const language = isLanguage(settings.language) ? settings.language : 'en';
+        return {
+          text: reply || 'Tap a voice to hear it.',
+          voices: voicesFor(language)
+            .filter((v) => v.value !== 'mix')
+            .map((v) => v.value),
+        };
+      }
+      case 'telegram':
+        return { text: reply, buttons: [{ label: 'Open Settings', route: '/settings' }] };
+      case 'keys':
+        return { text: reply, buttons: [{ label: 'Open keys', route: '/setup' }] };
+      default:
+        return { text: reply || 'Sorry, I didn’t catch that. Try saying it another way.' };
+    }
+  } catch (error) {
+    return { text: `${reply ? `${reply}\n\n` : ''}That didn’t work: ${errorMessage(error)}` };
+  }
+}
+
+export const STARTERS: ChatButton[] = [
+  { label: 'How are my recaps?', say: 'How are my recaps doing?' },
+  { label: 'Credits left', say: 'How many recaps can I still make today?' },
+  { label: 'Trending in Nigeria', say: 'What movies are trending in Nigeria?' },
+  { label: 'Hear the voices', say: 'Play the voices' },
+];

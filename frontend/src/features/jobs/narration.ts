@@ -60,3 +60,31 @@ export const MAX_MINUTES = 30;
 export function startingSpeed(voice: Voice): number | null {
   return VOICES.find((v) => v.value === voice)?.speed ?? null;
 }
+
+/** Choices passed to the New recap screen (from the Assistant), kept only when they are valid. */
+export function pickGiven(params: Record<string, string | string[] | undefined>): {
+  recaps?: number;
+  minutes?: number;
+  language?: Language;
+  captions?: Language;
+  voice?: Voice;
+} {
+  const one = (key: string) => (typeof params[key] === 'string' ? (params[key] as string) : '');
+  const isLanguage = (value: string): value is Language => LANGUAGES.some((l) => l.value === value);
+  const recaps = Number(one('recaps'));
+  const minutes = Number(one('minutes'));
+  const language = one('language');
+  const captions = one('captions');
+  const voice = one('voice');
+  const spoken = isLanguage(language) ? language : undefined;
+  const fits = VOICES.find(
+    (v) => v.value === voice && (v.language === (spoken ?? 'en') || v.value === 'mix'),
+  );
+  return {
+    recaps: recaps >= 1 && recaps <= 4 ? Math.round(recaps) : undefined,
+    minutes: minutes >= MIN_MINUTES && minutes <= MAX_MINUTES ? Math.round(minutes) : undefined,
+    language: spoken,
+    captions: isLanguage(captions) ? captions : undefined,
+    voice: fits?.value,
+  };
+}

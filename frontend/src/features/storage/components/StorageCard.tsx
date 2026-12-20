@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { HardDrive, Trash2 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
+import { loadValues } from '@/features/setup/keys.store';
 import { errorMessage } from '@/lib/http';
 import { palette } from '@/theme';
 
@@ -26,6 +27,13 @@ export function StorageCard() {
   const [isConfirming, setConfirming] = useState(false);
   const [isBusy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [hasTelegram, setHasTelegram] = useState(false);
+
+  useEffect(() => {
+    void loadValues().then((values) =>
+      setHasTelegram(Boolean(values.telegramToken && values.telegramChatId)),
+    );
+  }, []);
 
   const free = async () => {
     setBusy(true);
@@ -34,7 +42,9 @@ export function StorageCard() {
       await freeUpStorage();
       setConfirming(false);
       setMessage({
-        text: 'Clearing now. Telegram tells you when it is done, in a few minutes.',
+        text: hasTelegram
+          ? 'Clearing now. Telegram tells you when it is done, in a few minutes.'
+          : 'Clearing now. It takes a few minutes.',
         isError: false,
       });
       setTimeout(() => void refetch(), 5 * 60_000);
@@ -59,7 +69,9 @@ export function StorageCard() {
       <Text variant="muted">
         {share >= 0.8
           ? 'Almost full. New recaps may not fit until you free up space.'
-          : 'Finished videos are kept here for the watch link and zoom edits. Your copies stay in Telegram.'}
+          : hasTelegram
+            ? 'Finished videos are kept here for the watch link and zoom edits. Your copies stay in Telegram.'
+            : 'Finished videos are kept here for the watch link and zoom edits. Download the ones you want to keep.'}
       </Text>
       {message ? (
         <Text className={message.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{message.text}</Text>
@@ -67,8 +79,9 @@ export function StorageCard() {
       {isConfirming ? (
         <View className="gap-2">
           <Text className="text-sm">
-            This deletes all finished videos from storage. Watch links and zoom edits stop working; the videos
-            you got in Telegram stay. Movie studies and settings are kept.
+            {hasTelegram
+              ? 'This deletes all finished videos from storage. Watch links and zoom edits stop working; the videos you got in Telegram stay. Movie studies and settings are kept.'
+              : 'This deletes all finished videos from storage, and Telegram is not connected, so download any you want to keep first. Movie studies and settings are kept.'}
           </Text>
           <Button
             label="Yes, free up storage"

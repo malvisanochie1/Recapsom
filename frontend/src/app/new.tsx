@@ -21,7 +21,6 @@ import { saveJob } from '@/features/account/account.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import {
   DEFAULT_MINUTES,
-  DEFAULT_VOICE,
   MAX_MINUTES,
   MIN_MINUTES,
   MAX_SPEED,
@@ -30,6 +29,7 @@ import {
   DEFAULT_LANGUAGE,
   firstVoice,
   LANGUAGES,
+  pickGiven,
   startingSpeed,
   voicesFor,
   type Language,
@@ -63,17 +63,28 @@ interface PickedFile {
 export default function NewRecap() {
   const addJob = useJobsStore((s) => s.add);
   // Coming from Trending now, the movie's title is already filled in.
-  const params = useLocalSearchParams<{ title?: string }>();
+  // Coming from Trending now or the Assistant, choices already made are filled in.
+  const params = useLocalSearchParams<{
+    title?: string;
+    recaps?: string;
+    minutes?: string;
+    language?: string;
+    captions?: string;
+    voice?: string;
+  }>();
+  const given = pickGiven(params);
   const [title, setTitle] = useState(typeof params.title === 'string' ? params.title.slice(0, 120) : '');
   const [kind, setKind] = useState<SourceKind>(canUploadFiles ? 'file' : 'link');
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
-  const [recaps, setRecaps] = useState(3);
-  const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
-  const [language, setLanguage] = useState<Language>(DEFAULT_LANGUAGE);
-  const [captions, setCaptions] = useState<Language>(DEFAULT_LANGUAGE);
-  const [voice, setVoice] = useState<Voice>(DEFAULT_VOICE);
-  const [speed, setSpeed] = useState<number | null>(startingSpeed(DEFAULT_VOICE));
+  const [recaps, setRecaps] = useState(given.recaps ?? 3);
+  const [minutes, setMinutes] = useState(given.minutes ?? DEFAULT_MINUTES);
+  const [language, setLanguage] = useState<Language>(given.language ?? DEFAULT_LANGUAGE);
+  const [captions, setCaptions] = useState<Language>(given.captions ?? given.language ?? DEFAULT_LANGUAGE);
+  const [voice, setVoice] = useState<Voice>(given.voice ?? firstVoice(given.language ?? DEFAULT_LANGUAGE));
+  const [speed, setSpeed] = useState<number | null>(
+    startingSpeed(given.voice ?? firstVoice(given.language ?? DEFAULT_LANGUAGE)),
+  );
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -217,7 +228,7 @@ export default function NewRecap() {
         <Card className="gap-5">
           <Choice
             label="How many recaps"
-            options={[2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
+            options={[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
             value={recaps}
             onChange={setRecaps}
           />

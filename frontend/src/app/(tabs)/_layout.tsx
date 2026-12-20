@@ -10,6 +10,7 @@ export default function TabsLayout() {
       screenOptions={{ headerShown: false, lazy: false, sceneStyle: { backgroundColor: palette.ink } }}
     >
       <Tabs.Screen name="index" />
+      <Tabs.Screen name="assistant" />
       <Tabs.Screen name="settings" />
     </Tabs>
   );
