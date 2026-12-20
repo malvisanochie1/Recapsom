@@ -790,10 +790,7 @@ async function postingKit(title: string | undefined): Promise<string> {
       if (kit?.youtubeDescription) {
         const titles = (kit.youtubeTitles as string[] | undefined) ?? [];
         await say(
-          `🎬 Title ideas for "${result.title}":\n${titles.map((t, i) => `${i + 1}. ${t}`).join("\n")}`.slice(
-            0,
-            4000,
-          ),
+          `🎬 YouTube title:\n${titles[0] ?? result.title}`.slice(0, 4000),
         );
         await say(
           `📋 YouTube description:\n\n${kit.youtubeDescription}`.slice(0, 4000),
