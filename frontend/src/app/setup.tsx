@@ -101,11 +101,6 @@ export default function Setup() {
             : 'Five short steps, done once. Each one checks itself. Your keys stay locked on this phone and are saved encrypted to your own GitHub, so the studio works while your phone is off.'}
         </Text>
       </Appear>
-      {hasAccounts && !allChecked ? (
-        <Appear step={1}>
-          <ImportCard onImported={onImported} />
-        </Appear>
-      ) : null}
       {STEPS.map((step, index) => (
         <Appear key={step.id} step={index + 1}>
           <StepCard
@@ -123,6 +118,7 @@ export default function Setup() {
           />
         </Appear>
       ))}
+      {hasAccounts && !allChecked ? <ImportCard onImported={onImported} /> : null}
       <View className="gap-3">
         {error ? <Text className="text-sm text-danger">{error}</Text> : null}
         <Button

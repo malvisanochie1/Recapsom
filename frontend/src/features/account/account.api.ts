@@ -409,3 +409,8 @@ export async function collectKeysFromGitHub(): Promise<boolean> {
 export async function hasImportPending(): Promise<boolean> {
   return Boolean(await readSecret(IMPORT_KEY));
 }
+
+/** Stops waiting for keys from GitHub; the one-time key made for it is thrown away. */
+export async function cancelKeysFromGitHub(): Promise<void> {
+  await deleteSecret(IMPORT_KEY);
+}
