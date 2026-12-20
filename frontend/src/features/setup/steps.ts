@@ -120,19 +120,20 @@ export const STEPS: Step[] = [
     purpose: 'Stores movies and finished videos privately.',
     instructions: [
       {
-        text: 'No Backblaze account yet? Tap below and press Get Started Free (not Sign In). It is free, with no card. If it only shows a sign-in page, open the link in an Incognito window. Already have an account? Skip this.',
+        text: 'New to Backblaze? Tap the button below, then tap Get Started Free and make your free account (no card needed). Already have an account? Skip to the next line.',
         link: 'https://www.backblaze.com/sign-up/cloud-storage',
         linkLabel: 'Create a free Backblaze account',
       },
       {
-        text: 'Open your Backblaze keys. If it opens on Buckets instead, tap Application Keys in the menu on the left (do not create a bucket; the app makes it).',
+        text: 'Tap the button below. If you see a page called Buckets instead, tap Application Keys in the menu on the left.',
         link: 'https://secure.backblaze.com/app_keys.htm',
         linkLabel: 'Open Backblaze keys',
       },
-      'Tap Add a New Application Key. Backblaze does not let a link fill this in, so only the name needs entering:',
-      { text: 'In Name of Key, paste:', copy: 'recapsom' },
-      'Leave everything else as it is and tap Create New Key. Copy the keyID and the applicationKey (the applicationKey is shown only once).',
-      'Paste both below. The app makes your private storage by itself (about a minute).',
+      'Tap the button Add a New Application Key.',
+      { text: 'In the box Name of Key, paste this name:', copy: 'recapsom' },
+      'Do not change anything else. Tap Create New Key at the bottom.',
+      'Backblaze now shows two codes, keyID and applicationKey. Copy each one and paste it in the matching box below. Copy them now: the applicationKey is shown only once.',
+      'Do not tap Create a Bucket. Recapsom makes your storage by itself in about a minute.',
     ],
     fields: [
       { key: 'b2KeyId', label: 'keyID', placeholder: '00…', isSecret: false, secretName: 'B2_KEY_ID' },
