@@ -241,6 +241,16 @@ export function StepCard({
               {message.text}
             </Text>
           ) : null}
+          {step.optional && !isVerified && !isChecking ? (
+            <Button
+              label="Skip for now"
+              variant="ghost"
+              onPress={() => {
+                setMessage({ text: 'Skipped. Finished videos will be waiting in the app.', isError: false });
+                onVerified(true);
+              }}
+            />
+          ) : null}
           {isChecking ? (
             <Button label="Checking…" loading onPress={() => undefined} />
           ) : message?.isError && isFilled ? (

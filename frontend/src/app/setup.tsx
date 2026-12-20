@@ -70,7 +70,9 @@ export default function Setup() {
       const secrets = Object.fromEntries(
         STEPS.flatMap((step) => step.fields)
           .filter((field) => field.secretName)
-          .map((field) => [field.secretName as string, (values[field.key] ?? '').trim()]),
+          .map((field) => [field.secretName as string, (values[field.key] ?? '').trim()])
+          // A skipped step (Telegram) saves nothing.
+          .filter(([, value]) => value),
       );
       await saveSecrets(values.githubToken ?? '', repo, secrets);
       markSaved(true);

@@ -24,6 +24,8 @@ export interface Step {
   purpose: string;
   instructions: Instruction[];
   fields: Field[];
+  /** Can be skipped; the studio works without it. */
+  optional?: boolean;
 }
 
 // GitHub has no free Actions minutes limit for public repositories, so the studio is public; every key
@@ -156,15 +158,19 @@ export const STEPS: Step[] = [
   },
   {
     id: 'telegram',
-    title: 'Telegram',
-    purpose: 'Sends you each finished video.',
+    title: 'Telegram (optional)',
+    purpose: 'Sends each finished video to your phone. Without it, you collect them in the app.',
+    optional: true,
     instructions: [
       {
         text: "Open BotFather in Telegram (install Telegram first if you don't have it).",
         link: 'https://t.me/BotFather',
         linkLabel: 'Open BotFather',
       },
-      { text: 'Send it:', copy: '/newbot' },
+      {
+        text: 'Send it (your own Telegram account can make this bot; no new account needed):',
+        copy: '/newbot',
+      },
       { text: 'When it asks for a name, send:', copy: 'Recapsom' },
       { text: 'When it asks for a username, send:', copy: '{botUsername}' },
       'Copy the token BotFather sends back and paste it below. Everything else fills in by itself.',
