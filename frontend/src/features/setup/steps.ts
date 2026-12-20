@@ -120,17 +120,18 @@ export const STEPS: Step[] = [
     purpose: 'Stores movies and finished videos privately.',
     instructions: [
       {
-        text: 'No Backblaze account yet? Make one first. It is free, with no card needed. Already have one? Skip this.',
+        text: 'No Backblaze account yet? Tap below and press Get Started Free (not Sign In). It is free, with no card. If it only shows a sign-in page, open the link in an Incognito window. Already have an account? Skip this.',
         link: 'https://www.backblaze.com/sign-up/cloud-storage',
         linkLabel: 'Create a free Backblaze account',
       },
       {
-        text: 'Open Backblaze and tap Add a New Application Key.',
+        text: 'Open your Backblaze keys. If it opens on Buckets instead, tap Application Keys in the menu on the left (do not create a bucket; the app makes it).',
         link: 'https://secure.backblaze.com/app_keys.htm',
         linkLabel: 'Open Backblaze keys',
       },
-      { text: 'For the name, paste:', copy: 'recapsom' },
-      'Leave everything else as it is and tap Create New Key. Copy the keyID and the applicationKey (it is shown only once).',
+      'Tap Add a New Application Key. Backblaze does not let a link fill this in, so only the name needs entering:',
+      { text: 'In Name of Key, paste:', copy: 'recapsom' },
+      'Leave everything else as it is and tap Create New Key. Copy the keyID and the applicationKey (the applicationKey is shown only once).',
       'Paste both below. The app makes your private storage by itself (about a minute).',
     ],
     fields: [
