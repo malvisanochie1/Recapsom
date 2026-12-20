@@ -114,6 +114,8 @@ interface Message {
   caption?: string;
   video?: TelegramFile;
   document?: TelegramFile;
+  /** The earlier message this one answers, when he replies to it. */
+  reply_to_message?: { text?: string; caption?: string };
 }
 
 interface ButtonPress {
@@ -594,7 +596,12 @@ interface JobStatus {
   step?: string;
   started?: number;
   reason?: string;
-  results?: { number: number; title: string; link: string }[];
+  results?: {
+    number: number;
+    title: string;
+    link: string;
+    kit?: Record<string, unknown>;
+  }[];
 }
 
 function ago(seconds: number): string {
@@ -749,6 +756,64 @@ async function revoiceLatest(voice: string | undefined): Promise<string> {
     return `Making ${job.title} again in ${VOICES[voice]?.label}'s voice, with the same scripts. It takes about 1.5 to 2 hours; the new videos arrive here.`;
   }
   return "I couldn't find a finished recap to change. Voice changes work on recaps started from this chat.";
+}
+
+const normal = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** Posting help for a finished recap: sends the saved kit, or has the studio write one (recaps made before kits). */
+async function postingKit(title: string | undefined): Promise<string> {
+  const rows = await sql`
+    select job_id, title from public.bot_jobs
+    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 20`;
+  const auth = await storageAuth();
+  const wanted = title ? normal(title) : "";
+  let latest: { job: string; number: number; title: string } | null = null;
+  for (const job of rows) {
+    const status = await readJson<JobStatus>(
+      auth,
+      `jobs/${job.job_id}/status.json`,
+    );
+    for (const result of status?.results ?? []) {
+      const name = normal(result.title);
+      latest ??= {
+        job: String(job.job_id),
+        number: result.number,
+        title: result.title,
+      };
+      if (wanted && !(name.includes(wanted) || wanted.includes(name))) continue;
+      if (!wanted && latest.job !== String(job.job_id)) continue;
+      const kit = result.kit as Record<string, string | string[]> | undefined;
+      if (kit?.youtubeDescription) {
+        const titles = (kit.youtubeTitles as string[] | undefined) ?? [];
+        await say(
+          `🎬 Title ideas for "${result.title}":\n${titles.map((t, i) => `${i + 1}. ${t}`).join("\n")}`.slice(
+            0,
+            4000,
+          ),
+        );
+        await say(
+          `📋 YouTube description:\n\n${kit.youtubeDescription}`.slice(0, 4000),
+        );
+        await say(`🏷 YouTube tags:\n${kit.youtubeTags ?? ""}`.slice(0, 4000));
+        return `📱 TikTok / Instagram caption:\n\n${kit.shortCaption ?? ""}`.slice(
+          0,
+          4000,
+        );
+      }
+      await dispatch("kit.yml", {
+        job: String(job.job_id),
+        recap: String(result.number),
+      });
+      return `Writing the title, description with chapters, tags and captions for "${result.title}" now. They arrive here in about 2 minutes.`;
+    }
+  }
+  return wanted
+    ? "I couldn't find that recap among the ones made from this chat. Reply to its video, or tell me its title."
+    : "I couldn't find a finished recap yet.";
 }
 
 async function resumeLatest(): Promise<string> {
@@ -1084,13 +1149,14 @@ const ACTIONS = [
   "free_storage",
   "trending",
   "revoice",
+  "kit",
 ] as const;
 type Action = (typeof ACTIONS)[number];
 
 interface Plan {
   reply: string;
   action: Action;
-  settings: Partial<Draft> & { noteAdd?: string };
+  settings: Partial<Draft> & { noteAdd?: string; recapTitle?: string };
 }
 
 const BRAIN = `You are the Recapsom assistant inside the owner's Telegram chat. Recapsom is his personal studio that \
@@ -1118,7 +1184,10 @@ use it whenever he asks what's trending or for a movie to recap; "suggest" asks 
 (use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
 (finished recaps are kept, only the rest is redone); "revoice" makes the latest finished recap again in another \
-voice (settings.voice required) keeping the same scripts, so no new writing (about 1.5 to 2 hours); "cancel" drops \
+voice (settings.voice required) keeping the same scripts, so no new writing (about 1.5 to 2 hours); "kit" sends the \
+ready-to-post titles, full YouTube description with chapters, tags and captions for a finished recap (use it whenever \
+he asks for a title, description, tags, caption or posting help for a video; settings.recapTitle is the recap's title \
+when he replies to a video or names one, otherwise leave it out for the latest); "cancel" drops \
 the setup; "help" explains how to start; "none" just replies.
 
 Understand him however he writes: slang, Pidgin, typos, half sentences, several wishes in one message. Map every \
@@ -1144,7 +1213,7 @@ results: use only the live status below. Only choose "start" when he clearly ask
 complete. If he asks something you cannot do, say so simply. Reply with only a JSON object: \
 {"reply": str, "action": one of the actions, "settings": {"title"?: str, "recaps"?: int, "minutes"?: int, \
 "language"?: str, "captions"?: str, "voice"?: str, "speed"?: number or "own", "noteAdd"?: str (only real guidance \
-for the writing, never questions)}}.`;
+for the writing, never questions), "recapTitle"?: str}}.`;
 
 /** Lets the assistant read the message with the live state, and pick a reply and an action. */
 async function think(text: string, draft: Draft): Promise<Plan | null> {
@@ -1185,6 +1254,8 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     if (raw.speed === "own") settings.speed = null;
     if (typeof raw.noteAdd === "string" && raw.noteAdd.trim())
       settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
+    if (typeof raw.recapTitle === "string" && raw.recapTitle.trim())
+      settings.recapTitle = raw.recapTitle.trim().slice(0, 200);
     const text_ = String(parsed.reply ?? "")
       .trim()
       .slice(0, 1200);
@@ -1211,7 +1282,8 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
   const reportsItself =
     plan.action === "resume" ||
     plan.action === "free_storage" ||
-    plan.action === "revoice";
+    plan.action === "revoice" ||
+    plan.action === "kit";
   if (plan.reply && !reportsItself) await say(plan.reply);
   switch (plan.action) {
     case "voices":
@@ -1247,6 +1319,9 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
     case "revoice":
       await say(await revoiceLatest(plan.settings.voice));
       break;
+    case "kit":
+      await say(await postingKit(plan.settings.recapTitle));
+      return;
     case "update": {
       const { noteAdd, ...settings } = plan.settings;
       draft = merge(draft, settings, noteAdd ?? "");
@@ -1361,7 +1436,19 @@ async function onMessage(message: Message): Promise<void> {
     return askNext(draft);
   }
 
-  const plan = await think(text, draft);
+  // A reply to an earlier message (a finished video, say) tells the assistant which one he means.
+  const replied = String(
+    message.reply_to_message?.caption ?? message.reply_to_message?.text ?? "",
+  )
+    .replace(/https:\/\/\S+/g, "")
+    .trim()
+    .slice(0, 300);
+  const plan = await think(
+    replied
+      ? `${text}\n\n(He is replying to this earlier message: "${replied}")`
+      : text,
+    draft,
+  );
   if (plan) {
     await remember([
       { role: "user", content: text },

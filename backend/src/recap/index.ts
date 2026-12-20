@@ -2,6 +2,7 @@
  * Runs one recap job with the engine and makes sure the owner always hears the outcome.
  * Usage: npm run recap -- --job <id> [--recaps 3] [--minutes 10] [--voice andrew|…|madhur|mix] [--language en|hi|es|pt] [--speed 1.0-2.0]
  *        npm run recap -- --job <id> --rerender <recap number>
+ *        npm run recap -- --job <id> --kit <recap number>
  */
 import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -39,6 +40,7 @@ function readOptions(): string[] {
       captions: { type: "string" },
       speed: { type: "string" },
       rerender: { type: "string" },
+      kit: { type: "string" },
     },
   });
   if (!values.job || !JOB_PATTERN.test(values.job)) {
@@ -49,6 +51,12 @@ function readOptions(): string[] {
     if (!Number.isInteger(recap) || recap < 1 || recap > 5)
       throw new Error("--rerender needs a recap number");
     return ["rerender", "--job", values.job, "--recap", String(recap)];
+  }
+  if (values.kit !== undefined) {
+    const recap = Number(values.kit);
+    if (!Number.isInteger(recap) || recap < 1 || recap > 5)
+      throw new Error("--kit needs a recap number");
+    return ["kit", "--job", values.job, "--recap", String(recap)];
   }
   const args = ["run", "--job", values.job];
   const recaps = Number(values.recaps);
