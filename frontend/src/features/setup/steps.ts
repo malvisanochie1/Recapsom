@@ -46,7 +46,7 @@ export const STEPS: Step[] = [
     purpose: 'Runs the heavy work and keeps your keys encrypted.',
     instructions: [
       {
-        text: 'Make your studio. Everything is filled in: just tap Create repository.',
+        text: 'Make your studio (no GitHub account yet? sign up free first, then come back). Everything is filled in: just tap Create repository.',
         link: NEW_REPOSITORY,
         linkLabel: 'Create my studio (filled in)',
       },
@@ -98,7 +98,7 @@ export const STEPS: Step[] = [
     purpose: 'Watches every shot and writes the recaps.',
     instructions: [
       {
-        text: 'Tap Create API key (if it asks for a project, pick the one it suggests) and copy the key.',
+        text: 'Sign in with your Google account, tap Create API key (if it asks for a project, pick the one it suggests) and copy the key.',
         link: 'https://aistudio.google.com/apikey',
         linkLabel: 'Open Gemini keys',
       },
@@ -119,6 +119,11 @@ export const STEPS: Step[] = [
     title: 'Backblaze',
     purpose: 'Stores movies and finished videos privately.',
     instructions: [
+      {
+        text: 'No Backblaze account yet? Make one first. It is free, with no card needed. Already have one? Skip this.',
+        link: 'https://www.backblaze.com/sign-up/cloud-storage',
+        linkLabel: 'Create a free Backblaze account',
+      },
       {
         text: 'Open Backblaze and tap Add a New Application Key.',
         link: 'https://secure.backblaze.com/app_keys.htm',
@@ -152,7 +157,11 @@ export const STEPS: Step[] = [
     title: 'Telegram',
     purpose: 'Sends you each finished video.',
     instructions: [
-      { text: 'Open BotFather in Telegram.', link: 'https://t.me/BotFather', linkLabel: 'Open BotFather' },
+      {
+        text: "Open BotFather in Telegram (install Telegram first if you don't have it).",
+        link: 'https://t.me/BotFather',
+        linkLabel: 'Open BotFather',
+      },
       { text: 'Send it:', copy: '/newbot' },
       { text: 'When it asks for a name, send:', copy: 'Recapsom' },
       { text: 'When it asks for a username, send:', copy: '{botUsername}' },
