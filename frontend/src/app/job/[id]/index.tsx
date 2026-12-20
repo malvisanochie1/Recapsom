@@ -214,7 +214,8 @@ export default function JobScreen() {
           {isError ? <Button label="Try again" variant="secondary" onPress={() => void refetch()} /> : null}
           {stage !== 'done' && stage !== 'failed' ? (
             <Text variant="muted">
-              This runs on GitHub, not your phone. You can close the app; each link also arrives on Telegram.
+              This runs on GitHub, not your phone. You can close the app: finished recaps wait here (and
+              arrive on Telegram if you set it up).
             </Text>
           ) : null}
         </Card>
