@@ -99,7 +99,7 @@ export async function act(plan: Plan): Promise<Reply> {
         const list = results?.lists[settings.days === 7 ? '7d' : '3d']?.[region] ?? [];
         if (!list.length) {
           return {
-            text: 'No trending list yet. Open Trending and tap refresh; it takes about two minutes.',
+            text: 'No trending list yet. Open Trending and tap Get the latest; it takes a few minutes.',
             buttons: [{ label: 'Open Trending', route: '/trending' }],
           };
         }

@@ -7,7 +7,7 @@ import { requestJson } from "../lib/http.js";
 import { projectRef } from "../lib/supabase-admin.js";
 
 /**
- * Installs the Telegram bot: deploys the edge function, gives it its keys as function secrets,
+ * Installs the Telegram bot and the shared trending lists: deploys the edge functions, gives it its keys as function secrets,
  * and points the bot's webhook at it with a fresh secret. Runs from GitHub Actions only.
  */
 const FUNCTION = "telegram";
@@ -16,17 +16,17 @@ function adminHeaders(): Record<string, string> {
   return { Authorization: `Bearer ${requireEnv("SUPABASE_ACCESS_TOKEN")}` };
 }
 
-async function deploy(ref: string): Promise<void> {
+async function deploy(ref: string, name = FUNCTION, verifyJwt = false): Promise<void> {
   const code = await readFile(
-    new URL("../../edge/telegram/index.ts", import.meta.url),
+    new URL(`../../edge/${name}/index.ts`, import.meta.url),
   );
   const form = new FormData();
   form.append(
     "metadata",
     JSON.stringify({
       entrypoint_path: "index.ts",
-      name: FUNCTION,
-      verify_jwt: false,
+      name,
+      verify_jwt: verifyJwt,
     }),
   );
   form.append(
@@ -35,7 +35,7 @@ async function deploy(ref: string): Promise<void> {
     "index.ts",
   );
   const response = await fetch(
-    `https://api.supabase.com/v1/projects/${ref}/functions/deploy?slug=${FUNCTION}`,
+    `https://api.supabase.com/v1/projects/${ref}/functions/deploy?slug=${name}`,
     {
       method: "POST",
       headers: adminHeaders(),
@@ -44,7 +44,7 @@ async function deploy(ref: string): Promise<void> {
   );
   if (!response.ok)
     throw new CheckError(
-      `deploying the bot was refused (HTTP ${response.status})`,
+      `deploying ${name} was refused (HTTP ${response.status})`,
     );
 }
 
@@ -80,6 +80,9 @@ async function main(): Promise<void> {
 
   await deploy(ref);
   console.log("Bot deployed.");
+  // The shared trending lists every studio reads; only signed-in app users can call it.
+  await deploy(ref, "trending", true);
+  console.log("Shared trending deployed.");
 
   await setSecrets(ref, {
     BOT_TOKEN: botToken,

@@ -50,13 +50,13 @@ function recap(movie: TrendingMovie) {
   router.push({ pathname: '/new', params: { title: movie.title } });
 }
 
-/** The complete movies gaining the most views on YouTube right now, measured by the studio itself. */
+/** The complete movies gaining the most views on YouTube right now, shared by every studio. */
 export default function TrendingScreen() {
   const [span, setSpan] = useState<Window>('3d');
   const [region, setRegion] = useState<Region>('NG');
   const [note, setNote] = useState<{ text: string; isError: boolean } | null>(null);
   const [isRefreshing, setRefreshing] = useState(false);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ['trending'],
     queryFn: fetchTrending,
     staleTime: 15 * 60_000,
@@ -70,8 +70,16 @@ export default function TrendingScreen() {
     setRefreshing(true);
     setNote(null);
     try {
-      await refreshTrending();
-      setNote({ text: 'Measuring again. New lists are ready in about two minutes.', isError: false });
+      const outcome = await refreshTrending();
+      const next = outcome.next?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const text = {
+        started: 'Measuring now. New lists are ready in a few minutes.',
+        measuring: 'Someone just started measuring. New lists are ready in a few minutes.',
+        fresh: `These lists are already fresh for this part of the day.${next ? ` The next fresh check opens at ${next}.` : ''}`,
+      }[outcome.status];
+      setNote({ text, isError: false });
+      if (outcome.status !== 'fresh') setTimeout(() => void refetch(), 4 * 60_000);
+      else void refetch();
     } catch (error) {
       setNote({ text: errorMessage(error), isError: true });
     } finally {
@@ -100,7 +108,7 @@ export default function TrendingScreen() {
       {!isLoading && movies.length === 0 ? (
         <Card className="gap-2">
           <Text variant="title">Nothing measured yet</Text>
-          <Text variant="muted">Tap Measure now. The first lists are ready in about two minutes.</Text>
+          <Text variant="muted">Tap Get the latest. The first lists are ready in a few minutes.</Text>
         </Card>
       ) : null}
 
@@ -139,7 +147,7 @@ export default function TrendingScreen() {
         <Text className={note.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{note.text}</Text>
       ) : null}
       <Button
-        label="Measure now"
+        label="Get the latest"
         icon={RefreshCw}
         variant="secondary"
         loading={isRefreshing}

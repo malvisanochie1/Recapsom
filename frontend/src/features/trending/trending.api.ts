@@ -1,3 +1,5 @@
+import { hasAccounts } from '@/features/account/config';
+import { supabase } from '@/features/account/supabase';
 import { startStudioWorkflow } from '@/features/github/github.api';
 import { ServiceError } from '@/lib/http';
 import { storage } from '@/features/jobs/jobs.api';
@@ -43,9 +45,26 @@ function clean(movie: TrendingMovie): TrendingMovie | null {
   };
 }
 
-/** The latest lists, as the studio last measured them. */
+interface SharedReply {
+  results?: TrendingResults | null;
+  status?: 'fresh' | 'measuring' | 'started';
+  next?: string;
+}
+
+/** The shared lists every studio reads; measuring keys stay on the server. */
+async function shared(body: { action: 'read' | 'refresh' }): Promise<SharedReply> {
+  const { data, error } = await supabase().functions.invoke<SharedReply>('trending', { body });
+  if (error || !data) throw new Error('Trending is not available right now. Try again shortly.');
+  return data;
+}
+
+function ownResults(): Promise<TrendingResults | null> {
+  return storage().then((session) => readJson<TrendingResults>(session, 'trending/results.json'));
+}
+
+/** The latest lists: shared by all studios when accounts are on, otherwise this studio's own. */
 export async function fetchTrending(): Promise<TrendingResults | null> {
-  const results = await readJson<TrendingResults>(await storage(), 'trending/results.json');
+  const results = hasAccounts ? (await shared({ action: 'read' })).results : await ownResults();
   if (!results?.lists) return null;
   for (const lists of Object.values(results.lists)) {
     for (const region of Object.keys(lists) as Region[]) {
@@ -55,8 +74,22 @@ export async function fetchTrending(): Promise<TrendingResults | null> {
   return results;
 }
 
-/** Asks the studio to measure again; new lists are ready in about two minutes. */
-export async function refreshTrending(): Promise<void> {
+export type RefreshOutcome = { status: 'fresh' | 'measuring' | 'started'; next?: Date };
+
+/**
+ * Asks for fresh lists. Shared lists are measured at most once each morning, afternoon and night,
+ * and only when someone asks; a tap inside an already measured part of the day just reads them.
+ */
+export async function refreshTrending(): Promise<RefreshOutcome> {
+  if (hasAccounts) {
+    const reply = await shared({ action: 'refresh' });
+    return { status: reply.status ?? 'fresh', next: reply.next ? new Date(reply.next) : undefined };
+  }
+  await refreshOwn();
+  return { status: 'started' };
+}
+
+async function refreshOwn(): Promise<void> {
   const values = await loadValues();
   const repo = parseRepo(values.githubRepo);
   if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
