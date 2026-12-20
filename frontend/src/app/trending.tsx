@@ -1,9 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { Clapperboard, Flame, Play, RefreshCw } from 'lucide-react-native';
 import { useState } from 'react';
-import { Image, View } from 'react-native';
+import { ActivityIndicator, Image, View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
 import { Screen } from '@/components/layout/Screen';
@@ -15,7 +15,7 @@ import { PressableScale } from '@/components/ui/PressableScale';
 import { Text } from '@/components/ui/Text';
 import {
   fetchTrending,
-  refreshTrending,
+  searchTrending,
   type Region,
   type TrendingMovie,
   type Window,
@@ -56,30 +56,22 @@ export default function TrendingScreen() {
   const [region, setRegion] = useState<Region>('NG');
   const [note, setNote] = useState<{ text: string; isError: boolean } | null>(null);
   const [isRefreshing, setRefreshing] = useState(false);
-  const { data, isLoading, refetch } = useQuery({
+  const queryClient = useQueryClient();
+  const { data, isLoading } = useQuery({
     queryKey: ['trending'],
     queryFn: fetchTrending,
     staleTime: 15 * 60_000,
   });
 
-  const movies = data?.lists[span]?.[region] ?? [];
+  const movies = isRefreshing ? [] : (data?.lists[span]?.[region] ?? []);
   const top = movies.slice(0, 3);
   const more = movies.slice(3);
 
-  const refresh = async () => {
+  const search = async () => {
     setRefreshing(true);
     setNote(null);
     try {
-      const outcome = await refreshTrending();
-      const next = outcome.next?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      const text = {
-        started: 'Measuring now. New lists are ready in a few minutes.',
-        measuring: 'Someone just started measuring. New lists are ready in a few minutes.',
-        fresh: `These lists are already fresh for this part of the day.${next ? ` The next fresh check opens at ${next}.` : ''}`,
-      }[outcome.status];
-      setNote({ text, isError: false });
-      if (outcome.status !== 'fresh') setTimeout(() => void refetch(), 4 * 60_000);
-      else void refetch();
+      queryClient.setQueryData(['trending'], await searchTrending());
     } catch (error) {
       setNote({ text: errorMessage(error), isError: true });
     } finally {
@@ -96,7 +88,7 @@ export default function TrendingScreen() {
         </View>
       </Appear>
 
-      {data ? (
+      {data && !isRefreshing ? (
         <Text variant="muted" className="text-sm">
           Complete movies on YouTube, ranked by the views they gained, not their total. Updated{' '}
           {ago(data.updated)}.
@@ -105,10 +97,19 @@ export default function TrendingScreen() {
       ) : null}
 
       {isLoading ? <Text variant="muted">Loading…</Text> : null}
-      {!isLoading && movies.length === 0 ? (
+      {isRefreshing ? (
+        <Card className="flex-row items-center gap-4">
+          <ActivityIndicator color={palette.gold} />
+          <View className="flex-1 gap-1">
+            <Text variant="title">Searching for trending movies</Text>
+            <Text variant="muted">Checking which complete movies are gaining the most views on YouTube.</Text>
+          </View>
+        </Card>
+      ) : null}
+      {!isLoading && !isRefreshing && movies.length === 0 ? (
         <Card className="gap-2">
           <Text variant="title">Nothing measured yet</Text>
-          <Text variant="muted">Tap Get the latest. The first lists are ready in a few minutes.</Text>
+          <Text variant="muted">Tap Search trending now.</Text>
         </Card>
       ) : null}
 
@@ -147,11 +148,11 @@ export default function TrendingScreen() {
         <Text className={note.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{note.text}</Text>
       ) : null}
       <Button
-        label="Get the latest"
+        label={isRefreshing ? 'Searching…' : 'Search trending now'}
         icon={RefreshCw}
         variant="secondary"
         loading={isRefreshing}
-        onPress={() => void refresh()}
+        onPress={() => void search()}
       />
     </Screen>
   );

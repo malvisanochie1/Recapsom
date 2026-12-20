@@ -102,3 +102,28 @@ async function refreshOwn(): Promise<void> {
     throw error;
   }
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// A search already done for this part of the day still takes a short moment, so every tap feels the same.
+const READ_PAUSE_MS = 6_000;
+const POLL_MS = 20_000;
+const LONGEST_SEARCH_MS = 12 * 60_000;
+
+/**
+ * One search, the same for everyone: a fresh measurement when this part of the day has none yet,
+ * otherwise the lists someone already measured. Resolves with the lists once they are ready.
+ */
+export async function searchTrending(): Promise<TrendingResults | null> {
+  const before = (await fetchTrending().catch(() => null))?.updated;
+  const { status } = await refreshTrending();
+  if (status === 'fresh') {
+    await wait(READ_PAUSE_MS);
+    return fetchTrending();
+  }
+  for (let waited = 0; waited < LONGEST_SEARCH_MS; waited += POLL_MS) {
+    await wait(POLL_MS);
+    const results = await fetchTrending().catch(() => null);
+    if (results?.updated && results.updated !== before) return results;
+  }
+  throw new Error('The search is taking longer than usual. Check back in a few minutes.');
+}
