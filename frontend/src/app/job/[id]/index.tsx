@@ -117,7 +117,12 @@ function ResultCard({
       ) : (
         <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
       )}
-      <Button label="Post everywhere" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
+      <Button
+        label="Title, description and pinned comment"
+        variant="secondary"
+        icon={Send}
+        onPress={() => setPosting(true)}
+      />
       <Button
         label="Adjust zooms"
         variant="secondary"
@@ -194,7 +199,7 @@ function ResultCard({
         )
       ) : null}
       {linkError ? <Text className="text-sm text-danger">{linkError}</Text> : null}
-      <PostSheet result={result} isVisible={isPosting} onClose={() => setPosting(false)} />
+      <PostSheet result={result} jobId={jobId} isVisible={isPosting} onClose={() => setPosting(false)} />
     </Card>
   );
 }

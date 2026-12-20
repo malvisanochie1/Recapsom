@@ -153,6 +153,19 @@ export async function startRerender(
   );
 }
 
+/** Has the studio write the posting kit for a recap made before kits existed. */
+export async function startKit(
+  token: string,
+  repo: Repo,
+  inputs: { job: string; recap: number },
+): Promise<void> {
+  await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/kit.yml/dispatches`, {
+    method: 'POST',
+    headers: { ...headers(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref: 'main', inputs: { job: inputs.job, recap: String(inputs.recap) } }),
+  });
+}
+
 /**
  * Starts one of the studio's on-request workflows. A studio set up before that workflow existed
  * gets the missing files added first.

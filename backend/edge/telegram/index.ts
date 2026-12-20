@@ -798,7 +798,22 @@ async function postingKit(title: string | undefined): Promise<string> {
         await say(
           `📋 YouTube description:\n\n${kit.youtubeDescription}`.slice(0, 4000),
         );
+        if (kit.pinnedComment)
+          await say(
+            `📌 Pinned comment:\n\n${kit.pinnedComment}`.slice(0, 4000),
+          );
         await say(`🏷 YouTube tags:\n${kit.youtubeTags ?? ""}`.slice(0, 4000));
+        if (kit.thumbnailText || kit.playlist)
+          await say(
+            `🖼 Thumbnail text: ${kit.thumbnailText ?? ""}\n📂 Playlist: ${kit.playlist ?? ""}`,
+          );
+        if (kit.uploadSettings)
+          await say(
+            `⚙️ The rest of the YouTube form:\n${kit.uploadSettings}`.slice(
+              0,
+              4000,
+            ),
+          );
         return `📱 TikTok / Instagram caption:\n\n${kit.shortCaption ?? ""}`.slice(
           0,
           4000,
