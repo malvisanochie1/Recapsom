@@ -87,7 +87,14 @@ export async function verifyStep(
       const repo = parseRepo(need(values, 'githubRepo', 'repository'));
       if (!repo) throw new Error('Write the repository as owner/name, for example malvis/Recapsom.');
       const login = await getLogin(token);
-      await checkRepoAccess(token, repo);
+      await checkRepoAccess(token, repo).catch((error: unknown) => {
+        if (error instanceof ServiceError && (error.status === 403 || error.status === 404)) {
+          throw new Error(
+            `This key can't work in ${repo.owner}/${repo.name}. Make the key again and, under Repository access, pick ${repo.name}.`,
+          );
+        }
+        throw error;
+      });
       if (!(await hasStudioWorkflow(token, repo))) {
         await installStudioWorkflow(token, repo);
         return `Signed in as ${login}. The studio is installed in ${repo.name}.`;
@@ -155,15 +162,37 @@ export async function findTelegramChatId(token: string): Promise<string> {
 }
 
 /** Finds the studio repository a fresh GitHub token can reach, so it never has to be typed. */
+/**
+ * The repository this key was made for. A key can see every public repository of its owner but can only
+ * work in the ones picked for it, so each likely one is tried and the first the key can really use wins.
+ */
 export async function findStudioRepo(token: string): Promise<string | null> {
   if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token.trim())) return null;
+  const auth = { Authorization: `Bearer ${token.trim()}`, Accept: 'application/vnd.github+json' };
   const repos = await requestJson<{ full_name: string; name: string }[]>(
     'GitHub',
     'https://api.github.com/user/repos?affiliation=owner&per_page=100&sort=updated',
-    { headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/vnd.github+json' } },
+    { headers: auth },
   );
-  const named = repos.find((repo) => ['recapsom-studio', 'recapsom'].includes(repo.name.toLowerCase()));
-  return named?.full_name ?? (repos.length === 1 ? repos[0].full_name : null);
+  const rank = (name: string) => ['recapsom-studio', 'recapsom'].indexOf(name.toLowerCase());
+  const likely = [
+    ...repos.filter((repo) => rank(repo.name) >= 0).sort((a, b) => rank(a.name) - rank(b.name)),
+    ...repos.filter((repo) => rank(repo.name) < 0),
+  ].slice(0, 10);
+  for (const repo of likely) {
+    const usable = await requestJson(
+      'GitHub',
+      `https://api.github.com/repos/${repo.full_name}/actions/secrets/public-key`,
+      {
+        headers: auth,
+      },
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (usable) return repo.full_name;
+  }
+  return null;
 }
 
 /** The new bot's username, for the button that opens it. */

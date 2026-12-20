@@ -216,6 +216,8 @@ export function StepCard({
                 value={value}
                 onChangeText={(text) => {
                   onChange(field.key, text);
+                  // A new key may be for another studio: find it again.
+                  if (field.key === 'githubToken' && !isManual) onChange('githubRepo', '');
                   if (isVerified) onVerified(false);
                 }}
               />
