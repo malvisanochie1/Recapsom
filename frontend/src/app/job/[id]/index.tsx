@@ -117,12 +117,7 @@ function ResultCard({
       ) : (
         <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
       )}
-      <Button
-        label="Title, description and pinned comment"
-        variant="secondary"
-        icon={Send}
-        onPress={() => setPosting(true)}
-      />
+      <Button label="Ready to post" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
       <Button
         label="Adjust zooms"
         variant="secondary"
