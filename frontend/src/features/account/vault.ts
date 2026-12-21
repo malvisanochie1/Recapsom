@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 import nacl from 'tweetnacl';
 
 import { base64ToBytes, bytesToBase64 } from '@/features/github/sealed-box';
+import { utf8ToText } from '@/lib/utf8';
 
 /**
  * End-to-end locking for the keys kept in an account.
@@ -82,7 +83,7 @@ export function sealValues(values: Record<string, string>, studioKey: Uint8Array
 }
 
 export function openValues(sealed: Sealed, studioKey: Uint8Array): Record<string, string> {
-  const parsed: unknown = JSON.parse(new TextDecoder().decode(unlock(sealed, studioKey)));
+  const parsed: unknown = JSON.parse(utf8ToText(unlock(sealed, studioKey)));
   if (!parsed || typeof parsed !== 'object') return {};
   return Object.fromEntries(
     Object.entries(parsed as Record<string, unknown>).filter(

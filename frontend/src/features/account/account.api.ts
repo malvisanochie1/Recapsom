@@ -21,6 +21,7 @@ import {
   type Sealed,
   type WrappedKey,
 } from './vault';
+import { utf8ToText } from '@/lib/utf8';
 
 const STUDIO_KEY = 'recapsom.account.studio';
 const IMPORT_KEY = 'recapsom.account.import';
@@ -466,7 +467,7 @@ export async function collectKeysFromGitHub(): Promise<boolean> {
   if (!row?.import_box) return false;
   const opened = openSealedBox(base64ToBytes(row.import_box), base64ToBytes(secret));
   if (!opened) throw new AccountError('The keys from GitHub could not be opened. Try again.');
-  const parsed = JSON.parse(new TextDecoder().decode(opened)) as Record<string, unknown>;
+  const parsed = JSON.parse(utf8ToText(opened)) as Record<string, unknown>;
   const allowed = new Set(STEPS.flatMap((step) => step.fields.map((field) => field.key)));
   const current = await loadValues();
   const merged = { ...current };

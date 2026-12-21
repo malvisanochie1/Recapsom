@@ -36,6 +36,15 @@ export default function Confirm() {
     else setPhase('password');
   }, []);
 
+  // A link that can't be read (or a slow network) never leaves the spinner up: offer the code instead.
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setPhase((current) => (current === 'checking' ? 'waiting' : current)),
+      15_000,
+    );
+    return () => clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     if (!link) return;
     if (link.kind === 'signedIn') {

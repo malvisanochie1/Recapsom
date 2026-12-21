@@ -6,11 +6,11 @@ import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
 import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { type ErrorBoundaryProps, router, Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -56,5 +56,39 @@ export default function RootLayout() {
         </QueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+/**
+ * If a screen ever fails, show what happened and a way back instead of an empty screen.
+ * Plain components only: this must work even when the app's own pieces are what failed.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={{ flex: 1, backgroundColor: palette.ink, justifyContent: 'center', padding: '8%', gap: 16 }}>
+      <Text style={{ color: palette.text, fontSize: 22, fontWeight: '700' }}>Something went wrong</Text>
+      <Text style={{ color: palette.muted, fontSize: 15, lineHeight: 22 }}>
+        Your keys and recaps are safe. Tap Try again. If this keeps happening, send a screenshot of this
+        screen.
+      </Text>
+      <Text style={{ color: palette.faint, fontSize: 12 }} selectable>
+        {String(error?.message ?? error).slice(0, 300)}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          void retry();
+          router.replace('/');
+        }}
+        style={{
+          backgroundColor: palette.gold,
+          borderRadius: 999,
+          paddingVertical: 16,
+          alignItems: 'center',
+        }}
+      >
+        <Text style={{ color: palette.ink, fontSize: 16, fontWeight: '700' }}>Try again</Text>
+      </Pressable>
+    </View>
   );
 }
