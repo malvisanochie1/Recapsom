@@ -1,16 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { blake2b } from 'blakejs';
 import * as Crypto from 'expo-crypto';
 import nacl from 'tweetnacl';
 
 import { base64ToBytes, bytesToBase64 } from '@/features/github/sealed-box';
 import { type JobEntry, useJobsStore } from '@/features/jobs/jobs.store';
-import {
-  clearValues,
-  isSetupComplete,
-  loadValues,
-  saveValue,
-  useSetupStore,
-} from '@/features/setup/keys.store';
+import { clearValues, loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
 import { STEPS } from '@/features/setup/steps';
 import { deleteSecret, readSecret, writeSecret } from '@/lib/secure-store';
 
@@ -109,12 +104,69 @@ async function readStudio(id: string): Promise<StudioRow | null> {
   return data as StudioRow | null;
 }
 
-async function applyValues(values: Record<string, string>): Promise<void> {
-  await Promise.all(Object.entries(values).map(([key, value]) => saveValue(key, value)));
-  const isComplete = STEPS.every((step) => step.fields.every((field) => (values[field.key] ?? '').trim()));
+// Setup progress travels inside the locked vault with the keys, so it follows the account to any phone.
+const PROGRESS = '__progress';
+const SYNC_PENDING = 'recapsom.account.syncPending';
+
+interface Progress {
+  verified: string[];
+  saved: boolean;
+}
+
+function readProgress(values: Record<string, string>): Progress {
+  try {
+    const parsed = JSON.parse(values[PROGRESS] ?? '') as Partial<Progress>;
+    return { verified: Array.isArray(parsed.verified) ? parsed.verified : [], saved: Boolean(parsed.saved) };
+  } catch {
+    // A vault saved before progress was kept: a step counts as done when its keys are all there.
+    const verified = STEPS.filter((step) =>
+      step.fields.every((field) => (values[field.key] ?? '').trim()),
+    ).map((step) => step.id);
+    const required = STEPS.filter((step) => !step.optional);
+    const saved = required.every((step) => verified.includes(step.id));
+    // Those old vaults were only written once setup had finished, so a skipped optional step was done too.
+    if (saved) verified.push(...STEPS.filter((step) => step.optional).map((step) => step.id));
+    return { verified, saved };
+  }
+}
+
+function currentProgress(): Progress {
+  const state = useSetupStore.getState();
+  return {
+    verified: STEPS.filter((step) => state.verified[step.id]).map((step) => step.id),
+    saved: state.savedToGitHub,
+  };
+}
+
+/**
+ * Brings the account's keys and setup progress onto this phone. Keys the account has win; keys only this
+ * phone has stay; a step done on either side counts as done, so nobody is asked for a confirmed key again.
+ */
+async function applyValues(saved: Record<string, string>): Promise<Record<string, string>> {
+  const local = await loadValues();
+  const merged: Record<string, string> = { ...local };
+  for (const [key, value] of Object.entries(saved)) {
+    if (key !== PROGRESS && (value ?? '').trim()) merged[key] = value;
+  }
+  await Promise.all(Object.entries(merged).map(([key, value]) => saveValue(key, value)));
+
+  const fromAccount = readProgress(saved);
+  const here = currentProgress();
+  const done = new Set([...fromAccount.verified, ...here.verified]);
   const store = useSetupStore.getState();
-  for (const step of STEPS) store.markVerified(step.id, isComplete);
-  store.markSaved(isComplete);
+  for (const step of STEPS) {
+    const hasKeys = step.optional || step.fields.every((field) => (merged[field.key] ?? '').trim());
+    store.markVerified(step.id, done.has(step.id) && hasKeys);
+  }
+  // markVerified clears the saved flag; put it back when either side had finished.
+  store.markSaved(
+    (fromAccount.saved || here.saved) && STEPS.every((step) => useSetupStore.getState().verified[step.id]),
+  );
+  return merged;
+}
+
+function withProgress(values: Record<string, string>): Record<string, string> {
+  return { ...values, [PROGRESS]: JSON.stringify(currentProgress()) };
 }
 
 /**
@@ -126,7 +178,6 @@ export async function enterStudio(password: string): Promise<void> {
   const id = await userId();
   const row = await readStudio(id);
   const local = await loadValues();
-  const isLocalComplete = isSetupComplete(useSetupStore.getState());
 
   let studioKey: Uint8Array | null = null;
   if (row) {
@@ -139,20 +190,17 @@ export async function enterStudio(password: string): Promise<void> {
   }
 
   if (row && studioKey) {
-    if (row.vault) {
-      const values = openValues(row.vault, studioKey);
-      await applyValues(values);
-      await saveVault(id, studioKey, values);
-    } else if (isLocalComplete) await saveVault(id, studioKey, local);
+    const merged = row.vault ? await applyValues(openValues(row.vault, studioKey)) : local;
+    await saveVault(id, studioKey, merged);
   } else {
     studioKey = newStudioKey();
-    const vault = isLocalComplete ? sealValues(local, studioKey) : null;
     const { error } = await supabase()
       .from('studios')
       .upsert({
         user_id: id,
         wrapped_key: wrapStudioKey(studioKey, password),
-        vault,
+        // Whatever was already done on this phone goes up straight away, finished or not.
+        vault: sealValues(withProgress(local), studioKey),
         import_box: null,
         import_key: null,
       });
@@ -169,7 +217,7 @@ async function saveVault(id: string, studioKey: Uint8Array, values: Record<strin
   const { error } = await supabase()
     .from('studios')
     .update({
-      vault: sealValues(values, studioKey),
+      vault: sealValues(withProgress(values), studioKey),
       telegram_chat_id: /^-?\d{1,20}$/.test(chatId) ? chatId : null,
       updated_at: new Date().toISOString(),
     })
@@ -205,12 +253,11 @@ export async function createAccount(email: string, password: string): Promise<bo
   // Waiting for the Confirm email button. The studio is prepared now, while the password is known,
   // so tapping the button on this device opens the account without asking for it again.
   const studioKey = newStudioKey();
-  const isLocalComplete = isSetupComplete(useSetupStore.getState());
   const pending: PendingStudio = {
     email: email.trim().toLowerCase(),
     studioKey: bytesToBase64(studioKey),
     wrappedKey: wrapStudioKey(studioKey, password),
-    vault: isLocalComplete ? sealValues(await loadValues(), studioKey) : null,
+    vault: sealValues(withProgress(await loadValues()), studioKey),
   };
   await writeSecret(PENDING_KEY, JSON.stringify(pending));
   return false;
@@ -285,6 +332,8 @@ export async function finishSignUp(): Promise<boolean> {
   await writeSecret(STUDIO_KEY, pending.studioKey);
   await deleteSecret(PENDING_KEY);
   if (pending.vault) await applyValues(openValues(pending.vault, base64ToBytes(pending.studioKey)));
+  // Anything confirmed while waiting for the email goes up now too.
+  await syncKeys().catch(() => undefined);
   return true;
 }
 
@@ -302,12 +351,42 @@ export async function setNewPassword(password: string): Promise<void> {
   await enterStudio(password);
 }
 
-/** Saves this device's keys into the account, locked. Called whenever the keys change. */
+/**
+ * Saves this phone's keys and setup progress into the account, locked. Called after every confirmed step,
+ * so a crash or a new phone never loses one. On a weak connection it is retried at the next start.
+ */
 export async function syncKeys(): Promise<void> {
   if (!hasAccounts) return;
   const studioKey = await readStudioKey();
   if (!studioKey) return;
-  await saveVault(await userId(), studioKey, await loadValues());
+  try {
+    await saveVault(await userId(), studioKey, await loadValues());
+    await AsyncStorage.removeItem(SYNC_PENDING);
+  } catch (error) {
+    await AsyncStorage.setItem(SYNC_PENDING, '1');
+    throw error;
+  }
+}
+
+/**
+ * At every start: sends progress that could not be saved last time, then brings in what the account has
+ * (keys confirmed on another phone, say), so every phone shows the same steps as done.
+ */
+export async function refreshKeys(): Promise<void> {
+  if (!hasAccounts) return;
+  const studioKey = await readStudioKey();
+  if (!studioKey) return;
+  if (await AsyncStorage.getItem(SYNC_PENDING)) await syncKeys();
+  const id = await userId();
+  const row = await readStudio(id);
+  if (!row?.vault) return syncKeys();
+  try {
+    await applyValues(openValues(row.vault, studioKey));
+  } catch {
+    // Locked with an older studio key (the password was reset on another phone): log in again to open it.
+    return;
+  }
+  await saveVault(id, studioKey, await loadValues());
 }
 
 export async function logOut(): Promise<void> {

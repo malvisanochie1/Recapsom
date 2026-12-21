@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
-import { pullJobs, isSignedIn } from '@/features/account/account.api';
+import { isSignedIn, pullJobs, refreshKeys } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
 import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
@@ -23,8 +23,12 @@ export default function Entry() {
         if (isCurrent) router.replace('/account');
         return;
       }
-      if (hasAccounts) void pullJobs().catch(() => undefined);
-      if (isCurrent) router.replace(isReady ? '/(tabs)' : '/setup');
+      if (hasAccounts) {
+        void pullJobs().catch(() => undefined);
+        // Steps finished on another phone count here too; a short wait at most, never a block.
+        await Promise.race([refreshKeys().catch(() => undefined), new Promise((r) => setTimeout(r, 6000))]);
+      }
+      if (isCurrent) router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
     };
     void route();
     return () => {

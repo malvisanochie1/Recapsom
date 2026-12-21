@@ -76,7 +76,7 @@ export default function Setup() {
       );
       await saveSecrets(values.githubToken ?? '', repo, secrets);
       markSaved(true);
-      await syncKeys();
+      await syncKeys().catch(() => undefined);
       router.replace('/(tabs)');
     } catch (caught) {
       setError(errorMessage(caught));
@@ -115,6 +115,8 @@ export default function Setup() {
             onChange={change}
             onVerified={(isVerified) => {
               markVerified(step.id, isVerified);
+              // Each confirmed key is saved to the account at once, so a crash or a new phone keeps it.
+              if (isVerified) void syncKeys().catch(() => undefined);
               if (isVerified) setOpenStep(STEPS.find((s) => s.id !== step.id && !verified[s.id])?.id ?? null);
             }}
           />
