@@ -19,10 +19,10 @@ interface Piece {
 }
 
 function pieces(kit: PostingKit): Piece[] {
-  const titles = (kit.youtubeTitles ?? []).map((title, index) => ({
-    label: `YouTube title ${index + 1}`,
-    text: title,
-  }));
+  // One title per recap: the movie's title, "Movie Recap", then one line.
+  const titles = (kit.youtubeTitles ?? [])
+    .slice(0, 1)
+    .map((title) => ({ label: 'YouTube title', text: title }));
   return [
     ...titles,
     { label: 'YouTube description', text: kit.youtubeDescription ?? '' },
