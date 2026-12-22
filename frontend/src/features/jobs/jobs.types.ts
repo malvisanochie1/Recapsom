@@ -13,6 +13,8 @@ export interface PostingKit {
   playlist?: string;
   /** The rest of YouTube's upload form: audience, category, language and so on. */
   uploadSettings?: string;
+  /** A download link to the YouTube thumbnail image. */
+  thumbnail?: string;
 }
 
 export interface RecapResult {

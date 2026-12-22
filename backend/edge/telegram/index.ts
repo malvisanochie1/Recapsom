@@ -804,6 +804,8 @@ async function postingKit(title: string | undefined): Promise<string> {
           await say(
             `🖼 Thumbnail text: ${kit.thumbnailText ?? ""}\n📂 Playlist: ${kit.playlist ?? ""}`,
           );
+        if (kit.thumbnail)
+          await say(`🖼 YouTube thumbnail (tap to download):\n${kit.thumbnail}`);
         if (kit.uploadSettings)
           await say(
             `⚙️ The rest of the YouTube form:\n${kit.uploadSettings}`.slice(

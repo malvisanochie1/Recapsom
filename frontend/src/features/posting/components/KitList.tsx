@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { Check, Copy } from 'lucide-react-native';
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Image, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 
 import { Button } from '@/components/ui/Button';
 import { PressableScale } from '@/components/ui/PressableScale';
@@ -86,6 +87,22 @@ export function KitList({ kit, jobId, recap }: { kit?: PostingKit; jobId: string
 
   return (
     <View className="gap-2">
+      {kit?.thumbnail ? (
+        <View className="gap-2 rounded-2xl border border-line bg-raised p-3">
+          <Text className="font-body-semibold text-sm text-muted">YouTube thumbnail</Text>
+          <Image
+            source={{ uri: kit.thumbnail }}
+            accessibilityLabel="YouTube thumbnail"
+            className="aspect-video w-full rounded-xl"
+            resizeMode="cover"
+          />
+          <Button
+            label="Download thumbnail"
+            variant="secondary"
+            onPress={() => void WebBrowser.openBrowserAsync(kit.thumbnail ?? '')}
+          />
+        </View>
+      ) : null}
       {list.map((piece) => (
         <View key={piece.label} className="gap-1.5 rounded-2xl border border-line bg-raised px-4 py-3">
           <View className="flex-row items-center gap-2">
