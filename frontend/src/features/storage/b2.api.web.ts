@@ -78,7 +78,7 @@ export async function signIn(keys: B2Keys): Promise<B2Session> {
   throw new ServiceError(
     SERVICE,
     0,
-    "Backblaze isn't open to this website yet, or the bucket name is wrong. Use the phone app, or run “Open storage to the website” on GitHub once.",
+    "The website couldn't open your storage. Wait a minute and try again; if it still fails, use the phone app for this step.",
   );
 }
 

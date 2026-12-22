@@ -1,7 +1,7 @@
 import { requestJson, ServiceError } from '@/lib/http';
 
 import { bytesToBase64, sealForGitHub } from './sealed-box';
-import { STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
+import { PREPARE_STORAGE_WORKFLOW_FILE, STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
 
 const API = 'https://api.github.com';
 const SERVICE = 'GitHub';
@@ -217,4 +217,34 @@ export async function runStudioWorkflow(token: string, repo: Repo, file: string)
     );
   }
   throw new ServiceError(SERVICE, 504, 'GitHub is slow right now. Try again in a minute.');
+}
+
+/**
+ * Brings a studio's storage job up to date (an older copy may lack the website's access rules) and runs
+ * it, so the bucket opens to this website again. Only studios made by this app have that job; anything
+ * else is left untouched.
+ */
+export async function reopenStudioStorage(token: string, repo: Repo): Promise<boolean> {
+  const workflow = STUDIO_WORKFLOWS.find((w) => w.path.endsWith(PREPARE_STORAGE_WORKFLOW_FILE));
+  if (!workflow) return false;
+  const url = `${API}/repos/${repo.owner}/${repo.name}/contents/${workflow.path}`;
+  const existing = await requestJson<{ sha: string; content: string }>(SERVICE, url, {
+    headers: headers(token),
+  }).catch(() => null);
+  if (!existing) return false;
+  const current = atob(existing.content.replace(/\s/g, ''));
+  if (!current.startsWith('name: Prepare storage')) return false;
+  if (current !== workflow.content) {
+    await requestJson(SERVICE, url, {
+      method: 'PUT',
+      headers: { ...headers(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Update the Recapsom storage job',
+        content: bytesToBase64(new TextEncoder().encode(workflow.content)),
+        sha: existing.sha,
+      }),
+    });
+  }
+  await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
+  return true;
 }

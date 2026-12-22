@@ -1,9 +1,10 @@
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
-import { startRecapJob } from '@/features/github/github.api';
+import { reopenStudioStorage, startRecapJob } from '@/features/github/github.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { readJson, signIn, writeJson, type B2Session } from '@/features/storage/b2.api';
+import { ServiceError } from '@/lib/http';
 import { randomId } from '@/lib/random';
 
 import type { JobStatus } from './jobs.types';
@@ -18,7 +19,19 @@ const SESSION_MS = 20 * 60 * 60 * 1000;
 export async function storage(): Promise<B2Session> {
   if (session && session.expires > Date.now()) return session.value;
   const values = await loadValues();
-  const value = await signIn({ keyId: values.b2KeyId, appKey: values.b2AppKey, bucket: values.b2Bucket });
+  const keys = { keyId: values.b2KeyId, appKey: values.b2AppKey, bucket: values.b2Bucket };
+  let value: B2Session;
+  try {
+    value = await signIn(keys);
+  } catch (error) {
+    // On the website the bucket must allow this site; if it doesn't (yet), the studio reopens it once
+    // by itself (about a minute) instead of sending anyone to GitHub.
+    const repo = parseRepo(values.githubRepo ?? '');
+    if (!(error instanceof ServiceError) || error.status !== 0 || !repo || !values.githubToken) throw error;
+    const reopened = await reopenStudioStorage(values.githubToken, repo).catch(() => false);
+    if (!reopened) throw error;
+    value = await signIn(keys);
+  }
   session = { value, expires: Date.now() + SESSION_MS };
   return value;
 }

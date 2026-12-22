@@ -99,6 +99,7 @@ export default function NewRecap() {
   );
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
+  const [stage, setStage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [blocklist, setBlocklist] = useState<Awaited<ReturnType<typeof loadBlocklist>>>([]);
 
@@ -131,8 +132,11 @@ export default function NewRecap() {
       let source: MovieSource;
       if (kind === 'file') {
         if (!file) throw new Error('Choose the movie file first.');
+        setStage('Opening your storage…');
+        const session = await storage();
+        setStage(null);
         setProgress(0);
-        const uploaded = await uploadMovie(await storage(), file.uri, newUploadName(file.name), (p) =>
+        const uploaded = await uploadMovie(session, file.uri, newUploadName(file.name), (p) =>
           setProgress(p.total ? p.sent / p.total : 0),
         );
         source = { type: 'b2', name: uploaded };
@@ -164,6 +168,7 @@ export default function NewRecap() {
     } finally {
       setWorking(false);
       setProgress(null);
+      setStage(null);
     }
   };
 
@@ -173,6 +178,7 @@ export default function NewRecap() {
       footer={
         <View className="gap-3">
           {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+          {stage ? <Text variant="muted">{stage} This can take up to a minute the first time.</Text> : null}
           {progress !== null ? (
             <View className="gap-2">
               <ProgressBar value={progress} />
