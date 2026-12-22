@@ -19,15 +19,15 @@ interface UploadState {
 }
 
 function loadState(file: string, size: number): UploadState | null {
-  const raw = globalThis.sessionStorage?.getItem(STATE_KEY);
+  const raw = globalThis.localStorage?.getItem(STATE_KEY);
   if (!raw) return null;
   const state = JSON.parse(raw) as UploadState;
   return state.file === file && state.size === size ? state : null;
 }
 
 function saveState(state: UploadState | null): void {
-  if (state) globalThis.sessionStorage?.setItem(STATE_KEY, JSON.stringify(state));
-  else globalThis.sessionStorage?.removeItem(STATE_KEY);
+  if (state) globalThis.localStorage?.setItem(STATE_KEY, JSON.stringify(state));
+  else globalThis.localStorage?.removeItem(STATE_KEY);
 }
 
 async function s3(session: B2Session, url: string, init: RequestInit): Promise<Response> {
@@ -55,8 +55,8 @@ function escapeXml(value: string): string {
 }
 
 /**
- * Uploads a movie from the browser in parts. If the connection drops, uploading the same
- * file again in the same tab continues from the last finished part.
+ * Uploads a movie from the browser in parts. If the connection drops or the page reloads,
+ * choosing the same file again continues from the last finished part.
  */
 export async function uploadMovie(
   session: B2Session,

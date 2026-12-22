@@ -64,7 +64,7 @@ function lengthHint(minutes: number, speed: number | null): string {
   return `The finished video runs ${minutes} minutes.${storyNote(minutes, speed)}${ads}`;
 }
 
-const canUploadFiles = Platform.OS !== 'web';
+const isWeb = Platform.OS === 'web';
 
 interface PickedFile {
   uri: string;
@@ -86,7 +86,7 @@ export default function NewRecap() {
   }>();
   const given = pickGiven(params);
   const [title, setTitle] = useState(typeof params.title === 'string' ? params.title.slice(0, 120) : '');
-  const [kind, setKind] = useState<SourceKind>(canUploadFiles ? 'file' : 'link');
+  const [kind, setKind] = useState<SourceKind>('file');
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
   const [recaps, setRecaps] = useState(given.recaps ?? 3);
@@ -177,7 +177,10 @@ export default function NewRecap() {
             <View className="gap-2">
               <ProgressBar value={progress} />
               <Text variant="muted">
-                Uploading {Math.round(progress * 100)}%. You can leave the app; it continues when you return.
+                Uploading {Math.round(progress * 100)}%.{' '}
+                {isWeb
+                  ? 'Keep this page open until it finishes. If it stops, choose the same file again: it continues where it left off.'
+                  : 'You can leave the app; it continues when you return.'}
               </Text>
             </View>
           ) : null}
@@ -202,21 +205,15 @@ export default function NewRecap() {
       </Appear>
       <Appear step={1}>
         <Card className="gap-4">
-          {canUploadFiles ? (
-            <Choice<SourceKind>
-              label="Where is the movie?"
-              options={[
-                { value: 'file', label: 'On this phone' },
-                { value: 'link', label: 'At a link' },
-              ]}
-              value={kind}
-              onChange={setKind}
-            />
-          ) : (
-            <Text variant="muted">
-              On the web, add movies by link. Uploading files works in the phone app.
-            </Text>
-          )}
+          <Choice<SourceKind>
+            label="Where is the movie?"
+            options={[
+              { value: 'file', label: isWeb ? 'On this device' : 'On this phone' },
+              { value: 'link', label: 'At a link' },
+            ]}
+            value={kind}
+            onChange={setKind}
+          />
           {kind === 'file' ? (
             <Button
               label={file ? `${file.name} · ${(file.size / 1024 ** 3).toFixed(2)} GB` : 'Choose movie file'}
