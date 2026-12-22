@@ -8,7 +8,7 @@ import { Screen } from '@/components/layout/Screen';
 import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
-import { syncKeys } from '@/features/account/account.api';
+import { refreshKeys, syncKeys } from '@/features/account/account.api';
 import { ImportCard } from '@/features/account/components/ImportCard';
 import { hasAccounts } from '@/features/account/config';
 import { saveSecrets } from '@/features/github/github.api';
@@ -17,6 +17,7 @@ import { StepCard } from '@/features/setup/components/StepCard';
 import { loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
 import { STEPS } from '@/features/setup/steps';
 import { errorMessage } from '@/lib/http';
+import { withTimeout } from '@/lib/with-timeout';
 
 export default function Setup() {
   const verified = useSetupStore((s) => s.verified);
@@ -30,8 +31,20 @@ export default function Setup() {
 
   const reload = useCallback(
     async (checkFilled: boolean) => {
+      // Keys confirmed earlier (on this phone or another) come back from the account first.
+      if (hasAccounts)
+        await withTimeout(
+          refreshKeys().catch(() => undefined),
+          6_000,
+          undefined,
+        );
       const loaded = await loadValues();
       setValues(loaded);
+      // A step can only count as done while its keys are really here; otherwise it opens again.
+      for (const step of STEPS) {
+        const isHere = step.optional || step.fields.every((field) => (loaded[field.key] ?? '').trim());
+        if (useSetupStore.getState().verified[step.id] && !isHere) markVerified(step.id, false);
+      }
       if (checkFilled) {
         // Keys that arrived from GitHub are checked straight away, so only what is missing stays open.
         for (const step of STEPS) {

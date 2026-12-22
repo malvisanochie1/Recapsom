@@ -59,7 +59,11 @@ function newBucketName(login: string): string {
 async function prepareStorage(values: Values, keyId: string, appKey: string): Promise<string> {
   const token = values.githubToken?.trim();
   const repo = parseRepo(values.githubRepo ?? '');
-  if (!token || !repo) throw new Error('Finish the GitHub step first, then come back here.');
+  if (!token || !repo) {
+    throw new Error(
+      'The GitHub key is missing on this device. Open the GitHub step above and connect it; this Backblaze key stays filled in.',
+    );
+  }
   const bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
   await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
   try {
