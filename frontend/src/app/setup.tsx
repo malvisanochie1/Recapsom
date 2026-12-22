@@ -67,9 +67,13 @@ export default function Setup() {
 
   const onImported = useCallback(() => void reload(true), [reload]);
 
+  // Saves still being written; the account copy waits for them, so a value worked out during a check
+  // (the storage name, say) is never left out.
+  const pendingSaves = useRef<Promise<unknown>>(Promise.resolve());
+
   const change = useCallback((key: string, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
-    void saveValue(key, value);
+    pendingSaves.current = Promise.all([pendingSaves.current, saveValue(key, value)]);
   }, []);
 
   const allChecked = STEPS.every((step) => verified[step.id]);
@@ -129,7 +133,7 @@ export default function Setup() {
             onVerified={(isVerified) => {
               markVerified(step.id, isVerified);
               // Each confirmed key is saved to the account at once, so a crash or a new phone keeps it.
-              if (isVerified) void syncKeys().catch(() => undefined);
+              if (isVerified) void pendingSaves.current.then(syncKeys).catch(() => undefined);
               if (isVerified) setOpenStep(STEPS.find((s) => s.id !== step.id && !verified[s.id])?.id ?? null);
             }}
           />

@@ -98,7 +98,9 @@
     },
     "owner": "malvis",
     "updates": {
-      "url": "https://u.expo.dev/0aabe05e-3e0e-4fad-8a47-d7d3c6157832"
+      "url": "https://u.expo.dev/0aabe05e-3e0e-4fad-8a47-d7d3c6157832",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 10000
     }
   }
 }
