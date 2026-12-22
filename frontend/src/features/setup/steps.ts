@@ -131,7 +131,7 @@ export const STEPS: Step[] = [
         link: 'https://secure.backblaze.com/app_keys.htm',
         linkLabel: 'Open Backblaze keys',
       },
-      'Tap the button Add a New Application Key.',
+      'Tap the button Add a New Application Key. Not Generate New Master Application Key: Recapsom refuses the master key, because it can control your whole Backblaze account.',
       { text: 'In the box Name of Key, paste this name:', copy: 'recapsom' },
       'Do not change anything else. Tap Create New Key at the bottom.',
       'Backblaze now shows two codes, keyID and applicationKey. Copy each one and paste it in the matching box below. Copy them now: the applicationKey is shown only once.',
