@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -282,7 +282,13 @@ function NotStarted({
   createdAt: number;
   onRestarted: () => void;
 }) {
-  const isLate = Date.now() - createdAt > START_GRACE_MS;
+  // Re-checked on a timer: the page doesn't redraw while the status stays the same.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const isLate = now - createdAt > START_GRACE_MS;
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { data } = useQuery({
@@ -293,18 +299,23 @@ function NotStarted({
       const values = await loadValues();
       const repo = parseRepo(values.githubRepo);
       if (!repo || !values.githubToken) return { repo: null, run: null };
-      return { repo, run: await latestRecapRun(values.githubToken, repo, createdAt) };
+      // If GitHub can't be asked, say so plainly and still offer the way forward.
+      const run = await latestRecapRun(values.githubToken, repo, createdAt).catch(() => undefined);
+      return { repo, run };
     },
   });
   if (!isLate || !data) return null;
 
   const { run, repo } = data;
   const actions = repo ? `https://github.com/${repo.owner}/${repo.name}/actions` : null;
-  const message = !run
-    ? 'GitHub never started this recap. On a new GitHub account, Actions can be switched off at first: open your studio’s Actions page, tap the green button to enable it if you see one, then start again.'
-    : run.status === 'completed'
-      ? 'It stopped on GitHub before it could begin. Start again; if it stops again, open the details and send me a screenshot.'
-      : 'GitHub has it in line and will start it soon. Nothing to do yet.';
+  const message =
+    run === undefined
+      ? 'This recap hasn’t started yet and GitHub didn’t answer the check. Open Actions on GitHub to see it, or start it again.'
+      : !run
+        ? 'GitHub never started this recap. On a new GitHub account, Actions can be switched off at first: open your studio’s Actions page, tap the green button to enable it if you see one, then start again.'
+        : run.status === 'completed'
+          ? 'It stopped on GitHub before it could begin. Start again; if it stops again, open the details and send me a screenshot.'
+          : 'GitHub has it in line and will start it soon. Nothing to do yet.';
 
   const restart = async () => {
     setBusy(true);
