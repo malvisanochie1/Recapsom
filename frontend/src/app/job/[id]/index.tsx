@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
