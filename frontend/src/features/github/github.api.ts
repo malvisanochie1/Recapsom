@@ -197,6 +197,38 @@ export function startSuggestions(token: string, repo: Repo): Promise<void> {
  * Starts a one-off studio workflow and waits for it to finish (a few minutes at most).
  * Missing studio files are added first. Throws when the run fails.
  */
+/** A studio job that stopped, with the reason it gave ("key-refused", "name-taken"…), if any. */
+export class StudioStepError extends ServiceError {
+  constructor(readonly reason: string) {
+    super(SERVICE, 500, 'The studio could not finish this step. Check the keys and try again.');
+  }
+}
+
+async function stopReason(token: string, repo: Repo, runId: number): Promise<string> {
+  try {
+    const base = `${API}/repos/${repo.owner}/${repo.name}`;
+    const { jobs } = await requestJson<{ jobs: { id: number }[] }>(
+      SERVICE,
+      `${base}/actions/runs/${runId}/jobs`,
+      {
+        headers: headers(token),
+      },
+    );
+    for (const job of jobs) {
+      const notes = await requestJson<{ title?: string; message?: string }[]>(
+        SERVICE,
+        `${base}/check-runs/${job.id}/annotations`,
+        { headers: headers(token) },
+      );
+      const note = notes.find((item) => item.title === 'recapsom');
+      if (note?.message) return note.message.trim();
+    }
+  } catch {
+    // Reading the reason is a bonus; the step still reports that it stopped.
+  }
+  return '';
+}
+
 export async function runStudioWorkflow(token: string, repo: Repo, file: string): Promise<void> {
   const since = Date.now() - 5000;
   await startStudioWorkflow(token, repo, file);
@@ -205,16 +237,12 @@ export async function runStudioWorkflow(token: string, repo: Repo, file: string)
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const { workflow_runs: runs } = await requestJson<{
-      workflow_runs: { status: string; conclusion: string | null; created_at: string }[];
+      workflow_runs: { id: number; status: string; conclusion: string | null; created_at: string }[];
     }>(SERVICE, runsUrl, { headers: headers(token) });
     const run = runs.find((item) => Date.parse(item.created_at) >= since);
     if (!run || run.status !== 'completed') continue;
     if (run.conclusion === 'success') return;
-    throw new ServiceError(
-      SERVICE,
-      500,
-      'The studio could not finish this step. Check the keys and try again.',
-    );
+    throw new StudioStepError(await stopReason(token, repo, run.id));
   }
   throw new ServiceError(SERVICE, 504, 'GitHub is slow right now. Try again in a minute.');
 }
@@ -224,7 +252,7 @@ export async function runStudioWorkflow(token: string, repo: Repo, file: string)
  * it, so the bucket opens to this website again. Only studios made by this app have that job; anything
  * else is left untouched.
  */
-export async function reopenStudioStorage(token: string, repo: Repo): Promise<boolean> {
+export async function updateStorageWorkflow(token: string, repo: Repo): Promise<boolean> {
   const workflow = STUDIO_WORKFLOWS.find((w) => w.path.endsWith(PREPARE_STORAGE_WORKFLOW_FILE));
   if (!workflow) return false;
   const url = `${API}/repos/${repo.owner}/${repo.name}/contents/${workflow.path}`;
@@ -245,6 +273,11 @@ export async function reopenStudioStorage(token: string, repo: Repo): Promise<bo
       }),
     });
   }
+  return true;
+}
+
+export async function reopenStudioStorage(token: string, repo: Repo): Promise<boolean> {
+  if (!(await updateStorageWorkflow(token, repo))) return false;
   await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
   return true;
 }

@@ -6,6 +6,8 @@ import {
   hasStudioWorkflow,
   installStudioWorkflow,
   runStudioWorkflow,
+  StudioStepError,
+  updateStorageWorkflow,
   saveSecrets,
   type Repo,
 } from '@/features/github/github.api';
@@ -52,6 +54,18 @@ function newBucketName(login: string): string {
   return `recapsom-${name || 'studio'}-${randomWord(6)}`;
 }
 
+function storageProblem(reason: string): string {
+  if (reason === 'key-refused') {
+    return 'Backblaze refused this key. Copy the keyID and the applicationKey again, in full, from the same new key.';
+  }
+  if (reason === 'key-cannot-make-storage') {
+    return 'This key can\'t make storage. Make a new key with Add a New Application Key, keep "All" buckets and Read and Write, then paste it.';
+  }
+  if (reason)
+    return `Backblaze stopped while making storage (${reason}). Tap Try again; if it repeats, send a screenshot.`;
+  return 'The studio could not make storage. Check that GitHub is connected, then tap Try again.';
+}
+
 /**
  * Makes the private storage with the studio's own one-off job: the bucket, its web access and
  * a rule that keeps only the latest copy of each file. Browsers can't create buckets themselves.
@@ -64,14 +78,24 @@ async function prepareStorage(values: Values, keyId: string, appKey: string): Pr
       'The GitHub key is missing on this device. Open the GitHub step above and connect it; this Backblaze key stays filled in.',
     );
   }
-  const bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
-  await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
-  try {
-    await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
-  } catch {
-    throw new Error(
-      'Backblaze did not accept this key for making storage. Make the key again with "All" buckets and Read and Write (the defaults), then paste it.',
-    );
+  // An older studio may have an older storage job: bring it up to date first.
+  await updateStorageWorkflow(token, repo).catch(() => false);
+  let bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
+  for (let attempt = 0; ; attempt += 1) {
+    await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
+    try {
+      await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
+      break;
+    } catch (error) {
+      const reason = error instanceof StudioStepError ? error.reason : '';
+      // Storage names are shared by everyone on Backblaze; a taken name (an old one from another
+      // Backblaze account, say) just gets a fresh one.
+      if (reason === 'name-taken' && attempt === 0) {
+        bucket = newBucketName(await getLogin(token));
+        continue;
+      }
+      throw new Error(storageProblem(reason));
+    }
   }
   return bucket;
 }

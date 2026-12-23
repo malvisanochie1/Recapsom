@@ -150,8 +150,10 @@ jobs:
           ORIGIN: ${WEB_ORIGIN}
         run: |
           set -euo pipefail
+          # Each stop names its reason in a "recapsom" note, so the app can tell the person what to fix.
+          stop() { echo "::error title=recapsom::$1"; exit 1; }
           auth=$(curl -fsS -u "$B2_KEY_ID:$B2_APP_KEY" https://api.backblazeb2.com/b2api/v3/b2_authorize_account) \\
-            || { echo "Backblaze did not accept the key."; exit 1; }
+            || stop key-refused
           token=$(jq -r .authorizationToken <<<"$auth"); echo "::add-mask::$token"
           api=$(jq -r .apiInfo.storageApi.apiUrl <<<"$auth"); account=$(jq -r .accountId <<<"$auth")
           b2() { curl -sS -H "Authorization: $token" -H "Content-Type: application/json" -d "$2" "$api/b2api/v3/$1"; }
@@ -164,12 +166,15 @@ jobs:
           if [ -z "$id" ]; then
             made=$(b2 b2_create_bucket "$(jq -nc --arg a "$account" --arg b "$B2_BUCKET_NAME" --argjson c "$cors" \\
               --argjson l "$keep" '{accountId:$a,bucketName:$b,bucketType:"allPrivate",corsRules:$c,lifecycleRules:$l}')")
-            jq -e .bucketId <<<"$made" > /dev/null || { echo "Could not make storage: $(jq -r .code <<<"$made")"; exit 1; }
+            code=$(jq -r '.code // empty' <<<"$made")
+            [ "$code" = "duplicate_bucket_name" ] && stop name-taken
+            [ "$code" = "unauthorized" ] && stop key-cannot-make-storage
+            jq -e .bucketId <<<"$made" > /dev/null || stop "storage-$code"
             echo "Storage made."
           else
             updated=$(b2 b2_update_bucket "$(jq -nc --arg a "$account" --arg i "$id" --argjson c "$cors" \\
               --argjson l "$keep" '{accountId:$a,bucketId:$i,corsRules:$c,lifecycleRules:$l}')")
-            jq -e .bucketId <<<"$updated" > /dev/null || { echo "Could not update storage: $(jq -r .code <<<"$updated")"; exit 1; }
+            jq -e .bucketId <<<"$updated" > /dev/null || stop "storage-$(jq -r '.code // empty' <<<"$updated")"
             echo "Storage ready."
           fi
 `;
