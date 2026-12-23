@@ -1,11 +1,15 @@
+import { latestRecapRun } from '@/features/github/github.api';
 import { fetchStatus, resumeJob, revoiceJob } from '@/features/jobs/jobs.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import { STAGE_LABELS, type JobStatus } from '@/features/jobs/jobs.types';
 import { LANGUAGES, VOICES, voicesFor, type Language, type Voice } from '@/features/jobs/narration';
+import { explainStop } from '@/features/jobs/stop-reason';
+import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { fetchTrending, type Region } from '@/features/trending/trending.api';
 import { fetchCredits } from '@/features/usage/credits.api';
 import { errorMessage } from '@/lib/http';
+import { withTimeout } from '@/lib/with-timeout';
 
 import type { ChatButton, ChatMessage } from './assistant.store';
 import type { Plan } from './brain';
@@ -13,27 +17,74 @@ import type { Plan } from './brain';
 type Reply = Omit<ChatMessage, 'id' | 'at' | 'from'>;
 
 const RECENT = 5;
+// The assistant never waits long on one read; what it can't read in time it says so.
+const READ_LIMIT_MS = 12_000;
+
+// The state read before answering is reused for the action that follows, instead of reading it twice.
+const FRESH_MS = 20_000;
+// After this long with no run at all, GitHub never received the start.
+const NO_RUN_GRACE_MS = 3 * 60_000;
 
 interface Recent {
   id: string;
   title: string;
   status: JobStatus | null;
+  /** What the studio's run shows when the recap's own status hasn't moved past waiting. */
+  github?: string;
+  /** Why the status couldn't be read, in plain words. */
+  problem?: string;
 }
 
-async function recentJobs(): Promise<Recent[]> {
-  const jobs = useJobsStore.getState().jobs.slice(0, RECENT);
-  return Promise.all(
-    jobs.map(async (job) => ({
-      id: job.id,
-      title: job.title,
-      status: await fetchStatus(job.id).catch(() => null),
-    })),
-  );
+/**
+ * The engine writes a recap's progress itself, so a run that stops before the engine starts leaves
+ * nothing behind. For those, GitHub is asked directly, the same way the recap page does.
+ */
+async function githubState(id: string, createdAt: number): Promise<string | undefined> {
+  const values = await loadValues();
+  const repo = parseRepo(values.githubRepo ?? '');
+  if (!repo || !values.githubToken) return undefined;
+  const run = await latestRecapRun(values.githubToken, repo, createdAt, id);
+  if (run === null) {
+    return Date.now() - createdAt > NO_RUN_GRACE_MS ? 'It didn’t start. Open it and tap Start again.' : undefined;
+  }
+  if (run.status === 'completed' && run.conclusion !== 'success') return `Stopped. ${explainStop(run.reason ?? '')}`;
+  if (run.status === 'queued') return 'In line, starting soon';
+  if (run.status === 'in_progress') return 'Starting';
+  return undefined;
+}
+
+let recent: { at: number; jobs: Promise<Recent[]> } | null = null;
+
+function recentJobs(): Promise<Recent[]> {
+  if (recent && Date.now() - recent.at < FRESH_MS) return recent.jobs;
+  const jobs = useJobsStore
+    .getState()
+    .jobs.slice(0, RECENT)
+    .map(async (job): Promise<Recent> => {
+      let status: JobStatus | null = null;
+      let problem: string | undefined;
+      try {
+        const read = await withTimeout<JobStatus | null | undefined>(fetchStatus(job.id), READ_LIMIT_MS, undefined);
+        if (read === undefined) problem = 'storage took too long to answer';
+        status = read ?? null;
+      } catch (error) {
+        problem = errorMessage(error);
+      }
+      const stage = status?.stage;
+      const github =
+        !stage || stage === 'queued'
+          ? await withTimeout(githubState(job.id, job.createdAt), READ_LIMIT_MS, undefined).catch(() => undefined)
+          : undefined;
+      return { id: job.id, title: job.title, status, github, problem };
+    });
+  recent = { at: Date.now(), jobs: Promise.all(jobs) };
+  return recent.jobs;
 }
 
 function describe(job: Recent): string {
+  if (job.github) return `${job.title}: ${job.github}`;
   const stage = job.status?.stage;
-  if (!stage) return `${job.title}: no news yet`;
+  if (!stage) return `${job.title}: ${job.problem ? 'couldn’t check right now, try again in a minute' : 'no news yet'}`;
   const part =
     stage === 'making' && job.status?.recap ? ` (recap ${job.status.recap} of ${job.status.of})` : '';
   return `${job.title}: ${STAGE_LABELS[stage]}${part}`;
@@ -125,7 +176,9 @@ export async function act(plan: Plan): Promise<Reply> {
           buttons: [{ label: 'Open Storage', route: '/settings' }],
         };
       case 'resume': {
-        const stopped = (await recentJobs()).find((job) => job.status?.stage === 'failed');
+        const stopped = (await recentJobs()).find(
+          (job) => job.status?.stage === 'failed' || job.github?.startsWith('Stopped') || job.github?.startsWith('It didn’t start'),
+        );
         if (!stopped) return { text: 'Nothing has stopped. All your recent recaps are fine.' };
         await resumeJob(stopped.id);
         return {

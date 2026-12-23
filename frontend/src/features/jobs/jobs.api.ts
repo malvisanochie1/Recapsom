@@ -1,6 +1,7 @@
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { reopenStudioStorage, startRecapJob } from '@/features/github/github.api';
+import { connectStudioReports } from '@/features/reports/reports.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { readJson, signIn, writeJson, type B2Session } from '@/features/storage/b2.api';
@@ -15,9 +16,21 @@ export type MovieSource = { type: 'b2'; name: string } | { type: 'url'; url: str
 let session: { value: B2Session; expires: number } | null = null;
 const SESSION_MS = 20 * 60 * 60 * 1000;
 
-/** A Backblaze session, reused for most of a day (tokens last 24 hours). */
-export async function storage(): Promise<B2Session> {
-  if (session && session.expires > Date.now()) return session.value;
+let signingIn: Promise<B2Session> | null = null;
+
+/**
+ * A Backblaze session, reused for most of a day (tokens last 24 hours). Calls that arrive while one
+ * sign-in is under way share it, so a screen reading several things signs in (and reopens storage) once.
+ */
+export function storage(): Promise<B2Session> {
+  if (session && session.expires > Date.now()) return Promise.resolve(session.value);
+  signingIn ??= openStorage().finally(() => {
+    signingIn = null;
+  });
+  return signingIn;
+}
+
+async function openStorage(): Promise<B2Session> {
   const values = await loadValues();
   const keys = { keyId: values.b2KeyId, appKey: values.b2AppKey, bucket: values.b2Bucket };
   let value: B2Session;
@@ -64,6 +77,7 @@ export async function createJob(input: {
     stage: 'queued',
     updated: Math.floor(Date.now() / 1000),
   });
+  await connectStudioReports(values.githubToken, repo);
   await startRecapJob(values.githubToken, repo, { job: id, recaps: input.recaps, minutes: input.minutes });
   return id;
 }
@@ -94,6 +108,7 @@ export async function revoiceJob(id: string, voice: Voice): Promise<string> {
     stage: 'queued',
     updated: Math.floor(Date.now() / 1000),
   });
+  await connectStudioReports(values.githubToken, repo);
   await startRecapJob(values.githubToken, repo, {
     job: next,
     recaps: original.recaps,
@@ -126,5 +141,6 @@ export async function resumeJob(id: string): Promise<void> {
     stage: 'queued',
     updated: Math.floor(Date.now() / 1000),
   });
+  await connectStudioReports(values.githubToken, repo);
   await startRecapJob(values.githubToken, repo, { job: id, recaps: job.recaps, minutes: job.minutes });
 }

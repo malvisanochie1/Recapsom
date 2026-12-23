@@ -1,6 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
-import { Fingerprint, KeyRound, LogOut } from 'lucide-react-native';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, Fingerprint, KeyRound, LogOut } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Platform, Switch, View } from 'react-native';
 
@@ -11,6 +12,7 @@ import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
 import { currentEmail, logOut } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
+import { isOwner } from '@/features/reports/reports.api';
 import { useLockStore } from '@/features/security/lock.store';
 import { StorageCard } from '@/features/storage/components/StorageCard';
 import { TelegramCard } from '@/features/telegram/components/TelegramCard';
@@ -22,6 +24,7 @@ export default function Settings() {
   const [email, setEmail] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isConfirmingSignOut, setConfirmingSignOut] = useState(false);
+  const owner = useQuery({ queryKey: ['owner'], queryFn: isOwner, enabled: hasAccounts, retry: false });
 
   useEffect(() => {
     void currentEmail().then(setEmail);
@@ -57,6 +60,18 @@ export default function Settings() {
           <Text variant="display">Settings</Text>
         </View>
       </Appear>
+      {owner.data ? (
+        <Appear step={1}>
+          <Card className="gap-4">
+            <View className="flex-row items-center gap-3">
+              <AlertTriangle size={20} color={palette.gold} />
+              <Text variant="title">Studio problems</Text>
+            </View>
+            <Text variant="muted">Why other people’s studios stopped: who, when, the reason and the last lines.</Text>
+            <Button label="Open" variant="secondary" onPress={() => router.push('/owner')} />
+          </Card>
+        </Appear>
+      ) : null}
       <Appear step={1}>
         <StorageCard />
       </Appear>

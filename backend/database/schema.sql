@@ -106,3 +106,69 @@ drop policy if exists "own job status" on public.job_status;
 create policy "own job status" on public.job_status
   for select to authenticated
   using (exists (select 1 from public.jobs j where j.id = job_status.job_id and j.user_id = (select auth.uid())));
+
+-- Problem reports from friends' studios, so the owner sees why a run stopped without asking anyone
+-- for screenshots. A studio proves who it belongs to with a random token the app stores in that
+-- studio's GitHub secrets; only the token's SHA-256 is kept here.
+create table if not exists public.report_tokens (
+  hash text primary key check (hash ~ '^[0-9a-f]{64}$'),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists report_tokens_by_user on public.report_tokens (user_id, created_at desc);
+alter table public.report_tokens enable row level security;
+revoke all on public.report_tokens from anon, authenticated;
+grant insert on public.report_tokens to authenticated;
+drop policy if exists "add own report token" on public.report_tokens;
+create policy "add own report token" on public.report_tokens
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+-- Each person keeps their ten newest tokens, so a run that started before a new token still reports.
+create or replace function public.trim_report_tokens() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.report_tokens
+  where user_id = new.user_id
+    and hash not in (
+      select hash from public.report_tokens where user_id = new.user_id order by created_at desc limit 10
+    );
+  return null;
+end $$;
+drop trigger if exists trim_report_tokens on public.report_tokens;
+create trigger trim_report_tokens after insert on public.report_tokens
+  for each row execute function public.trim_report_tokens();
+
+-- The reports themselves. Only the report service (server side) reads or writes them.
+create table if not exists public.studio_errors (
+  id bigint generated always as identity primary key,
+  user_id uuid references auth.users (id) on delete cascade,
+  source text not null check (char_length(source) <= 80),
+  job_id text check (job_id is null or char_length(job_id) <= 120),
+  reason text check (reason is null or char_length(reason) <= 500),
+  log text check (log is null or char_length(log) <= 8000),
+  run_id text check (run_id is null or run_id ~ '^[0-9]{1,20}$'),
+  created_at timestamptz not null default now()
+);
+create index if not exists studio_errors_by_time on public.studio_errors (created_at desc);
+create index if not exists studio_errors_by_user_time on public.studio_errors (user_id, created_at desc);
+alter table public.studio_errors enable row level security;
+revoke all on public.studio_errors from anon, authenticated;
+
+-- Accounts that may open the owner page. An account is added only after it types a code the
+-- report service sent to the owner's own Telegram chat.
+create table if not exists public.app_owners (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.app_owners enable row level security;
+revoke all on public.app_owners from anon, authenticated;
+
+create table if not exists public.owner_codes (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  code_hash text not null check (code_hash ~ '^[0-9a-f]{64}$'),
+  tries smallint not null default 0,
+  expires_at timestamptz not null
+);
+alter table public.owner_codes enable row level security;
+revoke all on public.owner_codes from anon, authenticated;

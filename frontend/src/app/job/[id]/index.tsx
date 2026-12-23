@@ -15,6 +15,7 @@ import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
 import { deleteJob } from '@/features/account/account.api';
 import { latestRecapRun } from '@/features/github/github.api';
+import { explainStop } from '@/features/jobs/stop-reason';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, storage } from '@/features/jobs/jobs.api';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
@@ -273,17 +274,6 @@ function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; on
 // After this long with no run at all, GitHub never received the start.
 const NO_RUN_GRACE_MS = 3 * 60_000;
 
-/** Plain words for a studio's stop reason, with what to do about it. */
-function explainStop(reason: string): string {
-  if (/manage other keys|too powerful/i.test(reason)) {
-    return 'Your Backblaze key has more power than Recapsom accepts. In Backblaze, tap Add a New Application Key, set "Allow access to Bucket(s)" to your recapsom- bucket, keep Read and Write, and paste the new key in Settings, Manage keys. Then tap Start again.';
-  }
-  if (/unauthorized/i.test(reason))
-    return 'GitHub could not download the Recapsom engine. Tap Start again in a few minutes.';
-  if (reason) return `It stopped on GitHub: ${reason}. Fix that, then tap Start again.`;
-  return 'It stopped on GitHub before it could begin. Open the details to see why, or tap Start again.';
-}
-
 /** While a recap hasn't started: what GitHub is doing with it right now, checked every few seconds. */
 function StudioLive({
   id,
@@ -304,39 +294,38 @@ function StudioLive({
       const repo = parseRepo(values.githubRepo);
       if (!repo || !values.githubToken) return { repo: null, run: undefined, checkedAt: Date.now() };
       // undefined: GitHub didn't answer; null: no run yet.
-      const run = await latestRecapRun(values.githubToken, repo, createdAt).catch(() => undefined);
+      const run = await latestRecapRun(values.githubToken, repo, createdAt, id).catch(() => undefined);
       return { repo, run, checkedAt: Date.now() };
     },
   });
-  if (!data) return <Text variant="muted">Checking with GitHub…</Text>;
+  if (!data) return <Text variant="muted">Checking…</Text>;
 
-  const { run, repo } = data;
-  const actions = repo ? `https://github.com/${repo.owner}/${repo.name}/actions` : null;
+  const { run } = data;
   const isStopped = run?.status === 'completed' && run.conclusion !== 'success';
   const isMissing = run === null && data.checkedAt - createdAt > NO_RUN_GRACE_MS;
 
   let message: string;
   let tone: 'gold' | 'danger' | 'muted' = 'gold';
   if (run === undefined) {
-    message = 'GitHub didn’t answer just now. Checking again…';
+    message = 'Checking again in a moment…';
     tone = 'muted';
   } else if (run === null) {
     message = isMissing
-      ? 'GitHub never started this recap. Open Actions on GitHub: if you see a green button to turn workflows on, tap it. Then tap Start again.'
-      : 'Sent to GitHub. Waiting for it to start, usually under a minute…';
+      ? 'This recap didn’t start. Tap Start again.'
+      : 'Sent. Waiting for it to start, usually under a minute…';
     if (isMissing) tone = 'danger';
   } else if (run.status === 'queued' || run.status === 'waiting' || run.status === 'pending') {
-    message = 'In line on GitHub. It starts in a moment…';
+    message = 'In line. It starts in a moment…';
   } else if (run.status === 'in_progress') {
     message =
       run.step === 'Make recaps'
-        ? 'Running on GitHub. Starting the engine: the first 1 to 3 minutes go to downloading it…'
-        : 'Running on GitHub. Getting ready…';
+        ? 'Starting. Getting everything ready takes 1 to 3 minutes…'
+        : 'Getting ready…';
   } else if (isStopped) {
     message = explainStop(run.reason ?? '');
     tone = 'danger';
   } else {
-    message = 'Started on GitHub. The first step appears here shortly…';
+    message = 'Started. The first step appears here shortly…';
   }
 
   const restart = async () => {
@@ -360,16 +349,7 @@ function StudioLive({
       </Text>
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
       {isStopped || isMissing ? (
-        <>
-          {actions ? (
-            <Button
-              label={run ? 'Open the details' : 'Open Actions on GitHub'}
-              variant="secondary"
-              onPress={() => void WebBrowser.openBrowserAsync(run?.url ?? actions)}
-            />
-          ) : null}
           <Button label="Start again" onPress={() => void restart()} loading={isBusy} />
-        </>
       ) : null}
     </View>
   );

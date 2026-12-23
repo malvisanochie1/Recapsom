@@ -12,6 +12,7 @@ import {
   type Repo,
 } from '@/features/github/github.api';
 import { PREPARE_STORAGE_WORKFLOW_FILE } from '@/features/github/studio-workflow';
+import { connectStudioReports } from '@/features/reports/reports.api';
 import { signIn } from '@/features/storage/b2.api';
 import { requestJson, ServiceError } from '@/lib/http';
 
@@ -61,9 +62,7 @@ function storageProblem(reason: string): string {
   if (reason === 'key-cannot-make-storage') {
     return 'This key can\'t make storage. Make a new key with Add a New Application Key, keep "All" buckets and Read and Write, then paste it.';
   }
-  if (reason)
-    return `Backblaze stopped while making storage (${reason}). Tap Try again; if it repeats, send a screenshot.`;
-  return 'The studio could not make storage. Check that GitHub is connected, then tap Try again.';
+  return 'Your storage couldn’t be set up just now. Tap Try again in a few minutes.';
 }
 
 /**
@@ -80,6 +79,8 @@ async function prepareStorage(values: Values, keyId: string, appKey: string): Pr
   }
   // An older studio may have an older storage job: bring it up to date first.
   await updateStorageWorkflow(token, repo).catch(() => false);
+  // From here on, a stop on GitHub reports its reason to the owner by itself.
+  await connectStudioReports(token, repo);
   let bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
   for (let attempt = 0; ; attempt += 1) {
     await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
@@ -125,6 +126,7 @@ export async function verifyStep(
       });
       if (!(await hasStudioWorkflow(token, repo))) {
         await installStudioWorkflow(token, repo);
+        await connectStudioReports(token, repo);
         return `Signed in as ${login}. The studio is installed in ${repo.name}.`;
       }
       return `Signed in as ${login}. ${repo.name} is ready.`;

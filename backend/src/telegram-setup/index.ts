@@ -83,6 +83,9 @@ async function main(): Promise<void> {
   // The shared trending lists every studio reads; only signed-in app users can call it.
   await deploy(ref, "trending", true);
   console.log("Shared trending deployed.");
+  // Studios post problem reports here with their own token, so it takes no sign-in.
+  await deploy(ref, "report");
+  console.log("Problem reports deployed.");
 
   await setSecrets(ref, {
     BOT_TOKEN: botToken,

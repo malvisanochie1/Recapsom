@@ -1,6 +1,7 @@
 import { requestJson, ServiceError } from '@/lib/http';
+import { utf8ToText } from '@/lib/utf8';
 
-import { bytesToBase64, sealForGitHub } from './sealed-box';
+import { base64ToBytes, bytesToBase64, sealForGitHub } from './sealed-box';
 import { PREPARE_STORAGE_WORKFLOW_FILE, STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
 
 const API = 'https://api.github.com';
@@ -78,8 +79,16 @@ export interface StudioRun {
   reason?: string;
 }
 
-/** The newest recap run GitHub has in the studio since the given moment, or null when none started. */
-export async function latestRecapRun(token: string, repo: Repo, since: number): Promise<StudioRun | null> {
+/**
+ * The recap run GitHub has for this job, or null when none started. Studio runs carry the job's id in
+ * their name; a run without it (an older studio, the owner's own) is matched by time instead.
+ */
+export async function latestRecapRun(
+  token: string,
+  repo: Repo,
+  since: number,
+  jobId?: string,
+): Promise<StudioRun | null> {
   const base = `${API}/repos/${repo.owner}/${repo.name}`;
   const reply = await requestJson<{
     workflow_runs: {
@@ -88,9 +97,15 @@ export async function latestRecapRun(token: string, repo: Repo, since: number): 
       conclusion: string | null;
       created_at: string;
       html_url: string;
+      display_title?: string;
     }[];
-  }>(SERVICE, `${base}/actions/workflows/recap.yml/runs?per_page=5`, { headers: headers(token) });
-  const found = reply.workflow_runs.find((r) => Date.parse(r.created_at) >= since - 60_000);
+  }>(SERVICE, `${base}/actions/workflows/recap.yml/runs?per_page=20`, { headers: headers(token) });
+  const named = jobId ? reply.workflow_runs.find((r) => r.display_title?.includes(jobId)) : undefined;
+  const found =
+    named ??
+    reply.workflow_runs.find(
+      (r) => Date.parse(r.created_at) >= since - 60_000 && !r.display_title?.startsWith('Recap '),
+    );
   if (!found) return null;
   const run: StudioRun = {
     status: found.status,
@@ -155,6 +170,46 @@ export async function installStudioWorkflow(token: string, repo: Repo): Promise<
     }
     throw error;
   }
+}
+
+/** A studio file this app wrote (it runs the shared engine, or makes the storage), not one of the owner's own. */
+function isStudioFile(content: string): boolean {
+  return content.includes('ghcr.io/malvisanochie1/recapsom-engine') || content.startsWith('name: Prepare storage');
+}
+
+/**
+ * Brings a friend's studio jobs up to date with this version of the app, adding any that are missing.
+ * The owner's own repository runs the engine from source and is never touched. Returns false for it.
+ */
+export async function syncStudioWorkflows(token: string, repo: Repo): Promise<boolean> {
+  const base = `${API}/repos/${repo.owner}/${repo.name}/contents/`;
+  const read = (path: string) =>
+    requestJson<{ sha: string; content: string }>(SERVICE, base + path, { headers: headers(token) }).catch(
+      (error: unknown) => {
+        if (error instanceof ServiceError && error.status === 404) return null;
+        throw error;
+      },
+    );
+  const decode = (content: string) => utf8ToText(base64ToBytes(content.replace(/\s/g, '')));
+  const recap = await read(STUDIO_WORKFLOWS[0].path);
+  if (recap && !isStudioFile(decode(recap.content))) return false;
+  for (const workflow of STUDIO_WORKFLOWS) {
+    const existing = workflow === STUDIO_WORKFLOWS[0] ? recap : await read(workflow.path);
+    if (existing) {
+      const current = decode(existing.content);
+      if (current === workflow.content || !isStudioFile(current)) continue;
+    }
+    await requestJson(SERVICE, base + workflow.path, {
+      method: 'PUT',
+      headers: { ...headers(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: existing ? 'Update the Recapsom studio' : 'Add the Recapsom studio',
+        content: bytesToBase64(new TextEncoder().encode(workflow.content)),
+        ...(existing ? { sha: existing.sha } : {}),
+      }),
+    });
+  }
+  return true;
 }
 
 export async function startRerender(

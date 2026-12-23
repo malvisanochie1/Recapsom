@@ -2,7 +2,11 @@
  * The job workflow a shared studio runs. It uses the compiled engine image, so a friend's
  * repository never contains or downloads the engine's source.
  */
+import { SUPABASE_URL } from '@/features/account/config';
+
 const WEB_ORIGIN = 'https://recapsom.expo.app';
+// Where a stopped run reports itself, so the owner sees why without asking for screenshots.
+const REPORT_URL = SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/report` : '';
 
 const SECRET_NAMES = [
   'GROQ_API_KEY',
@@ -14,7 +18,38 @@ const SECRET_NAMES = [
   'TELEGRAM_CHAT_ID',
 ];
 
+const SECRET_ENV = SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
+const ENGINE = `docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} ghcr.io/malvisanochie1/recapsom-engine:latest`;
+// Every engine line also goes to a file, so a stop can send its last lines to the owner.
+const KEEP_OUTPUT = '2>&1 | tee -a "$RUNNER_TEMP/recapsom.log"';
+
+/**
+ * The last step of every studio job: when the run stopped, it sends the engine's reason and its last
+ * lines to Recapsom with this studio's report token. Every key is blanked out of the lines first.
+ */
+const REPORT_STEP = `      - name: Tell Recapsom
+        if: failure() || cancelled()
+        env:
+${SECRET_ENV}
+          REPORT_TOKEN: \${{ secrets.RECAPSOM_REPORT_TOKEN }}
+          SOURCE: \${{ github.workflow }}
+          JOB: \${{ inputs.job }}
+          RUN: \${{ github.run_id }}
+          URL: ${REPORT_URL}
+        run: |
+          [ -n "$REPORT_TOKEN" ] && [ -n "$URL" ] || exit 0
+          log=$(tail -n 60 "$RUNNER_TEMP/recapsom.log" 2>/dev/null || true)
+          for value in ${SECRET_NAMES.map((name) => `"$${name}"`).join(' ')}; do
+            if [ \${#value} -ge 6 ]; then log=\${log//"$value"/[key]}; fi
+          done
+          reason=$( (grep -o 'title=recapsom::.*' <<<"$log" || true) | tail -n 1 | sed 's/^title=recapsom:://')
+          jq -nc --arg token "$REPORT_TOKEN" --arg source "$SOURCE" --arg job "$JOB" --arg reason "$reason" \\
+            --arg log "$log" --arg run "$RUN" '{token:$token,source:$source,job:$job,reason:$reason,log:$log,run:$run}' \\
+            | curl -sS -m 20 -o /dev/null -X POST -H "Content-Type: application/json" --data @- "$URL" || true
+`;
+
 const RECAP_WORKFLOW = `name: Recap
+run-name: Recap \${{ inputs.job }}
 
 on:
   workflow_dispatch:
@@ -43,22 +78,21 @@ jobs:
     steps:
       - name: Make recaps
         env:
-${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n')}
+${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAPS: \${{ inputs.recaps }}
           MINUTES: \${{ inputs.minutes }}
         run: |
           set +e
-          docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} \\
-            ghcr.io/malvisanochie1/recapsom-engine:latest run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES"
-          code=$?
+          ${ENGINE} run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" ${KEEP_OUTPUT}
+          code=\${PIPESTATUS[0]}
           if [ "$code" = "1" ]; then
             curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \\
               --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \\
               --data-urlencode "text=❌ Recapsom could not start the job. Check the keys in Settings, then run it again." > /dev/null
           fi
           [ "$code" = "0" ]
-`;
+${REPORT_STEP}`;
 
 const RERENDER_WORKFLOW = `name: Re-render
 
@@ -86,13 +120,12 @@ jobs:
     steps:
       - name: Re-render
         env:
-${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n')}
+${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAP: \${{ inputs.recap }}
         run: |
-          docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} \\
-            ghcr.io/malvisanochie1/recapsom-engine:latest rerender --job "$JOB" --recap "$RECAP"
-`;
+          ${ENGINE} rerender --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
+${REPORT_STEP}`;
 
 const SUGGEST_WORKFLOW = `name: Suggest movies
 
@@ -109,11 +142,10 @@ jobs:
     steps:
       - name: Send picks
         env:
-${SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n')}
+${SECRET_ENV}
         run: |
-          docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} \\
-            ghcr.io/malvisanochie1/recapsom-engine:latest suggest
-`;
+          ${ENGINE} suggest ${KEEP_OUTPUT}
+${REPORT_STEP}`;
 
 export const SUGGEST_WORKFLOW_FILE = 'suggest-movies.yml';
 
@@ -151,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           # Each stop names its reason in a "recapsom" note, so the app can tell the person what to fix.
-          stop() { echo "::error title=recapsom::$1"; exit 1; }
+          stop() { echo "::error title=recapsom::$1" | tee -a "$RUNNER_TEMP/recapsom.log"; exit 1; }
           auth=$(curl -fsS -u "$B2_KEY_ID:$B2_APP_KEY" https://api.backblazeb2.com/b2api/v3/b2_authorize_account) \\
             || stop key-refused
           token=$(jq -r .authorizationToken <<<"$auth"); echo "::add-mask::$token"
@@ -177,7 +209,7 @@ jobs:
             jq -e .bucketId <<<"$updated" > /dev/null || stop "storage-$(jq -r '.code // empty' <<<"$updated")"
             echo "Storage ready."
           fi
-`;
+${REPORT_STEP}`;
 
 export const PREPARE_STORAGE_WORKFLOW_FILE = 'prepare-storage.yml';
 

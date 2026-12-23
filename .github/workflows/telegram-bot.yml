@@ -1,6 +1,6 @@
 name: Set up the Telegram bot
 on:
-  push: { branches: [main], paths: ['backend/edge/telegram/**', 'backend/edge/trending/**'] }
+  push: { branches: [main], paths: ['backend/edge/telegram/**', 'backend/edge/trending/**', 'backend/edge/report/**', 'backend/database/**'] }
   workflow_dispatch:
 permissions:
   contents: read
