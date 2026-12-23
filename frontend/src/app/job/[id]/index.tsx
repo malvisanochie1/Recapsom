@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -206,6 +206,9 @@ export default function JobScreen() {
   const job = useJobsStore((s) => s.jobs.find((j) => j.id === id));
   const { data, isError, refetch } = useJobStatus(id, job?.createdAt, { watch: true });
   const stage = data?.stage ?? 'queued';
+  // Set once the studio has really taken the recap; only then can the person safely close the app.
+  const [isAccepted, setAccepted] = useState(false);
+  const isRunning = stage === 'starting' || stage === 'studying' || stage === 'making' || (stage === 'queued' && isAccepted);
 
   return (
     <Screen header={<Header title={job?.title ?? 'Recap'} />} footer={<DeleteRecap id={id} />}>
@@ -218,12 +221,17 @@ export default function JobScreen() {
             <Progress stage={stage} />
           )}
           {stage === 'queued' && job ? (
-            <StudioLive id={id} createdAt={job.createdAt} onRestarted={() => void refetch()} />
+            <StudioLive
+              id={id}
+              createdAt={job.createdAt}
+              onRestarted={() => void refetch()}
+              onAccepted={setAccepted}
+            />
           ) : null}
           {isError ? <Button label="Try again" variant="secondary" onPress={() => void refetch()} /> : null}
-          {stage !== 'done' && stage !== 'failed' ? (
+          {isRunning ? (
             <Text variant="muted">
-              This runs on GitHub, not your phone. You can close the app: finished recaps wait here (and
+              It’s running in your studio now, so you can close the app. Finished recaps wait here (and
               arrive on Telegram if you set it up).
             </Text>
           ) : null}
@@ -279,10 +287,13 @@ function StudioLive({
   id,
   createdAt,
   onRestarted,
+  onAccepted,
 }: {
   id: string;
   createdAt: number;
   onRestarted: () => void;
+  /** Told whether the studio has taken the recap (in line or running), so closing the app is safe. */
+  onAccepted: (isAccepted: boolean) => void;
 }) {
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -298,6 +309,10 @@ function StudioLive({
       return { repo, run, checkedAt: Date.now() };
     },
   });
+  const runStatus = data?.run?.status;
+  useEffect(() => {
+    onAccepted(['queued', 'waiting', 'pending', 'in_progress'].includes(runStatus ?? ''));
+  }, [runStatus, onAccepted]);
   if (!data) return <Text variant="muted">Checking…</Text>;
 
   const { run } = data;
