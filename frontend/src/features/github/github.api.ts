@@ -72,24 +72,44 @@ export interface StudioRun {
   conclusion: string | null;
   createdAt: number;
   url: string;
+  /** The step running now, while it runs. */
+  step?: string;
+  /** Why it stopped, when the studio said. */
+  reason?: string;
 }
 
 /** The newest recap run GitHub has in the studio since the given moment, or null when none started. */
 export async function latestRecapRun(token: string, repo: Repo, since: number): Promise<StudioRun | null> {
+  const base = `${API}/repos/${repo.owner}/${repo.name}`;
   const reply = await requestJson<{
-    workflow_runs: { status: string; conclusion: string | null; created_at: string; html_url: string }[];
-  }>(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/runs?per_page=5`, {
-    headers: headers(token),
-  });
-  const run = reply.workflow_runs
-    .map((r) => ({
-      status: r.status,
-      conclusion: r.conclusion,
-      createdAt: Date.parse(r.created_at),
-      url: r.html_url,
-    }))
-    .find((r) => r.createdAt >= since - 60_000);
-  return run ?? null;
+    workflow_runs: {
+      id: number;
+      status: string;
+      conclusion: string | null;
+      created_at: string;
+      html_url: string;
+    }[];
+  }>(SERVICE, `${base}/actions/workflows/recap.yml/runs?per_page=5`, { headers: headers(token) });
+  const found = reply.workflow_runs.find((r) => Date.parse(r.created_at) >= since - 60_000);
+  if (!found) return null;
+  const run: StudioRun = {
+    status: found.status,
+    conclusion: found.conclusion,
+    createdAt: Date.parse(found.created_at),
+    url: found.html_url,
+  };
+  if (found.status === 'in_progress') {
+    const { jobs } = await requestJson<{ jobs: { steps?: { name: string; status: string }[] }[] }>(
+      SERVICE,
+      `${base}/actions/runs/${found.id}/jobs`,
+      { headers: headers(token) },
+    ).catch(() => ({ jobs: [] }));
+    run.step = jobs[0]?.steps?.find((item) => item.status === 'in_progress')?.name;
+  }
+  if (found.status === 'completed' && found.conclusion !== 'success') {
+    run.reason = await stopReason(token, repo, found.id);
+  }
+  return run;
 }
 
 /** True when the repository already has a job workflow (the owner's does; a new friend's does not). */

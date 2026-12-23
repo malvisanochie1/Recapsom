@@ -217,7 +217,7 @@ export default function JobScreen() {
             <Progress stage={stage} />
           )}
           {stage === 'queued' && job ? (
-            <NotStarted id={id} createdAt={job.createdAt} onRestarted={() => void refetch()} />
+            <StudioLive id={id} createdAt={job.createdAt} onRestarted={() => void refetch()} />
           ) : null}
           {isError ? <Button label="Try again" variant="secondary" onPress={() => void refetch()} /> : null}
           {stage !== 'done' && stage !== 'failed' ? (
@@ -270,11 +270,22 @@ function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; on
   );
 }
 
-// GitHub normally picks a job up within a few minutes; after this long, something is in the way.
-const START_GRACE_MS = 8 * 60_000;
+// After this long with no run at all, GitHub never received the start.
+const NO_RUN_GRACE_MS = 3 * 60_000;
 
-/** When a recap still hasn't started after a while: what GitHub says happened, and a way forward. */
-function NotStarted({
+/** Plain words for a studio's stop reason, with what to do about it. */
+function explainStop(reason: string): string {
+  if (/manage other keys|too powerful/i.test(reason)) {
+    return 'Your Backblaze key has more power than Recapsom accepts. In Backblaze, tap Add a New Application Key, set "Allow access to Bucket(s)" to your recapsom- bucket, keep Read and Write, and paste the new key in Settings, Manage keys. Then tap Start again.';
+  }
+  if (/unauthorized/i.test(reason))
+    return 'GitHub could not download the Recapsom engine. Tap Start again in a few minutes.';
+  if (reason) return `It stopped on GitHub: ${reason}. Fix that, then tap Start again.`;
+  return 'It stopped on GitHub before it could begin. Open the details to see why, or tap Start again.';
+}
+
+/** While a recap hasn't started: what GitHub is doing with it right now, checked every few seconds. */
+function StudioLive({
   id,
   createdAt,
   onRestarted,
@@ -283,40 +294,50 @@ function NotStarted({
   createdAt: number;
   onRestarted: () => void;
 }) {
-  // Re-checked on a timer: the page doesn't redraw while the status stays the same.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  const isLate = now - createdAt > START_GRACE_MS;
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { data } = useQuery({
-    queryKey: ['studio-run', id],
-    enabled: isLate,
-    refetchInterval: 60_000,
+  const { data, refetch } = useQuery({
+    queryKey: ['studio-run', id, createdAt],
+    refetchInterval: 10_000,
     queryFn: async () => {
       const values = await loadValues();
       const repo = parseRepo(values.githubRepo);
-      if (!repo || !values.githubToken) return { repo: null, run: null };
-      // If GitHub can't be asked, say so plainly and still offer the way forward.
+      if (!repo || !values.githubToken) return { repo: null, run: undefined, checkedAt: Date.now() };
+      // undefined: GitHub didn't answer; null: no run yet.
       const run = await latestRecapRun(values.githubToken, repo, createdAt).catch(() => undefined);
-      return { repo, run };
+      return { repo, run, checkedAt: Date.now() };
     },
   });
-  if (!isLate || !data) return null;
+  if (!data) return <Text variant="muted">Checking with GitHub…</Text>;
 
   const { run, repo } = data;
   const actions = repo ? `https://github.com/${repo.owner}/${repo.name}/actions` : null;
-  const message =
-    run === undefined
-      ? 'This recap hasn’t started yet and GitHub didn’t answer the check. Open Actions on GitHub to see it, or start it again.'
-      : !run
-        ? 'GitHub never started this recap. On a new GitHub account, Actions can be switched off at first: open your studio’s Actions page, tap the green button to enable it if you see one, then start again.'
-        : run.status === 'completed'
-          ? 'It stopped on GitHub before it could begin. Start again; if it stops again, open the details and send me a screenshot.'
-          : 'GitHub has it in line and will start it soon. Nothing to do yet.';
+  const isStopped = run?.status === 'completed' && run.conclusion !== 'success';
+  const isMissing = run === null && data.checkedAt - createdAt > NO_RUN_GRACE_MS;
+
+  let message: string;
+  let tone: 'gold' | 'danger' | 'muted' = 'gold';
+  if (run === undefined) {
+    message = 'GitHub didn’t answer just now. Checking again…';
+    tone = 'muted';
+  } else if (run === null) {
+    message = isMissing
+      ? 'GitHub never started this recap. Open Actions on GitHub: if you see a green button to turn workflows on, tap it. Then tap Start again.'
+      : 'Sent to GitHub. Waiting for it to start, usually under a minute…';
+    if (isMissing) tone = 'danger';
+  } else if (run.status === 'queued' || run.status === 'waiting' || run.status === 'pending') {
+    message = 'In line on GitHub. It starts in a moment…';
+  } else if (run.status === 'in_progress') {
+    message =
+      run.step === 'Make recaps'
+        ? 'Running on GitHub. Starting the engine: the first 1 to 3 minutes go to downloading it…'
+        : 'Running on GitHub. Getting ready…';
+  } else if (isStopped) {
+    message = explainStop(run.reason ?? '');
+    tone = 'danger';
+  } else {
+    message = 'Started on GitHub. The first step appears here shortly…';
+  }
 
   const restart = async () => {
     setBusy(true);
@@ -324,6 +345,7 @@ function NotStarted({
     try {
       await resumeJob(id);
       onRestarted();
+      void refetch();
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -333,9 +355,11 @@ function NotStarted({
 
   return (
     <View className="gap-3">
-      <Text className={run && run.status !== 'completed' ? 'text-gold' : 'text-danger'}>{message}</Text>
+      <Text className={tone === 'danger' ? 'text-danger' : tone === 'gold' ? 'text-gold' : 'text-muted'}>
+        {message}
+      </Text>
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
-      {!run || run.status === 'completed' ? (
+      {isStopped || isMissing ? (
         <>
           {actions ? (
             <Button
