@@ -418,6 +418,13 @@ export async function saveJob(job: JobEntry): Promise<void> {
   if (error) throw explain(error);
 }
 
+/** Removes a recap from the account, so it disappears on every phone. */
+export async function deleteJob(id: string): Promise<void> {
+  if (!hasAccounts || !(await readStudioKey())) return;
+  const { error } = await supabase().from('jobs').delete().eq('id', id);
+  if (error) throw explain(error);
+}
+
 export async function pullJobs(): Promise<void> {
   const { data, error } = await supabase()
     .from('jobs')

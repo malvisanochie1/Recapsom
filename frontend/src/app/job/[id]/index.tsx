@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send } from 'lucide-react-native';
+import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
+import { deleteJob } from '@/features/account/account.api';
 import { latestRecapRun } from '@/features/github/github.api';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, storage } from '@/features/jobs/jobs.api';
@@ -206,7 +207,7 @@ export default function JobScreen() {
   const stage = data?.stage ?? 'queued';
 
   return (
-    <Screen header={<Header title={job?.title ?? 'Recap'} />}>
+    <Screen header={<Header title={job?.title ?? 'Recap'} />} footer={<DeleteRecap id={id} />}>
       <Appear>
         <Card className="gap-5">
           <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
@@ -346,6 +347,47 @@ function NotStarted({
           <Button label="Start again" onPress={() => void restart()} loading={isBusy} />
         </>
       ) : null}
+    </View>
+  );
+}
+
+/** Removes the recap from the list on every phone. Finished videos already saved elsewhere are not touched. */
+function DeleteRecap({ id }: { id: string }) {
+  const remove = useJobsStore((s) => s.remove);
+  const [isAsking, setAsking] = useState(false);
+  const [isBusy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteJob(id);
+      remove(id);
+      router.replace('/(tabs)');
+    } catch (caught) {
+      setError(errorMessage(caught));
+      setBusy(false);
+    }
+  };
+
+  if (!isAsking) {
+    return (
+      <Button label="Delete this recap" variant="secondary" icon={Trash2} onPress={() => setAsking(true)} />
+    );
+  }
+  return (
+    <View className="gap-3">
+      <Text className="text-sm text-danger">Delete this recap from your list? This can't be undone.</Text>
+      {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+      <View className="flex-row gap-3">
+        <View className="flex-1">
+          <Button label="Cancel" variant="secondary" onPress={() => setAsking(false)} />
+        </View>
+        <View className="flex-1">
+          <Button label="Delete" onPress={() => void confirm()} loading={isBusy} />
+        </View>
+      </View>
     </View>
   );
 }
