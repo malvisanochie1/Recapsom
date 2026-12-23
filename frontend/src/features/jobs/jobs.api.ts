@@ -1,7 +1,7 @@
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { reopenStudioStorage, startRecapJob } from '@/features/github/github.api';
-import { connectStudioReports } from '@/features/reports/reports.api';
+import { connectStudioReports, describeError, reportProblem } from '@/features/reports/reports.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { readJson, signIn, writeJson, type B2Session } from '@/features/storage/b2.api';
@@ -33,20 +33,61 @@ export function storage(): Promise<B2Session> {
 async function openStorage(): Promise<B2Session> {
   const values = await loadValues();
   const keys = { keyId: values.b2KeyId, appKey: values.b2AppKey, bucket: values.b2Bucket };
+  const repo = parseRepo(values.githubRepo ?? '');
+  // Switched on before anything else, so a problem at any step after this reaches the owner.
+  if (repo && values.githubToken) await connectStudioReports(values.githubToken, repo);
   let value: B2Session;
   try {
     value = await signIn(keys);
   } catch (error) {
+    const firstTry = describeError(error) + detailOf(error);
     // On the website the bucket must allow this site; if it doesn't (yet), the studio reopens it once
     // by itself (about a minute) instead of sending anyone to GitHub.
-    const repo = parseRepo(values.githubRepo ?? '');
-    if (!(error instanceof ServiceError) || error.status !== 0 || !repo || !values.githubToken) throw error;
-    const reopened = await reopenStudioStorage(values.githubToken, repo).catch(() => false);
-    if (!reopened) throw error;
-    value = await signIn(keys);
+    if (!(error instanceof ServiceError) || error.status !== 0 || !repo || !values.githubToken) {
+      reportProblem({ where: 'Opening storage', reason: firstTry });
+      throw error;
+    }
+    let reopened: string;
+    try {
+      reopened = (await reopenStudioStorage(values.githubToken, repo))
+        ? 'the storage job finished'
+        : 'not tried: this studio has no storage job made by the app';
+    } catch (reopenError) {
+      reportProblem({
+        where: 'Opening storage',
+        reason: `Reopening the storage failed: ${describeError(reopenError)}`,
+        detail: `First try: ${firstTry}`,
+      });
+      throw error;
+    }
+    try {
+      value = await signIn(keys);
+    } catch (secondError) {
+      reportProblem({
+        where: 'Opening storage',
+        reason: `Storage still closed after reopening: ${describeError(secondError)}`,
+        detail: `First try: ${firstTry}\nReopen: ${reopened}\nSecond try: ${detailOf(secondError)}`,
+      });
+      throw secondError;
+    }
   }
   session = { value, expires: Date.now() + SESSION_MS };
   return value;
+}
+
+function detailOf(error: unknown): string {
+  const detail = (error as { detail?: unknown })?.detail;
+  return typeof detail === 'string' ? `\n${detail}` : '';
+}
+
+/** Sends a recap to the studio; if GitHub refuses, the owner gets the exact reason. */
+async function startRecap(...args: Parameters<typeof startRecapJob>): Promise<void> {
+  try {
+    await startRecapJob(...args);
+  } catch (error) {
+    reportProblem({ where: 'Sending a recap to the studio', reason: describeError(error), job: args[2].job });
+    throw error;
+  }
 }
 
 export function newUploadName(fileName: string): string {
@@ -78,7 +119,7 @@ export async function createJob(input: {
     updated: Math.floor(Date.now() / 1000),
   });
   await connectStudioReports(values.githubToken, repo);
-  await startRecapJob(values.githubToken, repo, { job: id, recaps: input.recaps, minutes: input.minutes });
+  await startRecap(values.githubToken, repo, { job: id, recaps: input.recaps, minutes: input.minutes });
   return id;
 }
 
@@ -109,7 +150,7 @@ export async function revoiceJob(id: string, voice: Voice): Promise<string> {
     updated: Math.floor(Date.now() / 1000),
   });
   await connectStudioReports(values.githubToken, repo);
-  await startRecapJob(values.githubToken, repo, {
+  await startRecap(values.githubToken, repo, {
     job: next,
     recaps: original.recaps,
     minutes: original.minutes,
@@ -142,5 +183,5 @@ export async function resumeJob(id: string): Promise<void> {
     updated: Math.floor(Date.now() / 1000),
   });
   await connectStudioReports(values.githubToken, repo);
-  await startRecapJob(values.githubToken, repo, { job: id, recaps: job.recaps, minutes: job.minutes });
+  await startRecap(values.githubToken, repo, { job: id, recaps: job.recaps, minutes: job.minutes });
 }

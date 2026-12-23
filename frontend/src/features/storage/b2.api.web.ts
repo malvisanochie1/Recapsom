@@ -50,10 +50,22 @@ async function probe(client: AwsClient, url: string): Promise<number> {
   }
 }
 
+/** A failed sign-in, with what each region answered, for the owner's problem report (no keys in it). */
+export class StorageOpenError extends ServiceError {
+  constructor(
+    status: number,
+    message: string,
+    readonly detail: string,
+  ) {
+    super(SERVICE, status, message);
+  }
+}
+
 export async function signIn(keys: B2Keys): Promise<B2Session> {
   const remembered = globalThis.localStorage?.getItem(REGION_KEY);
   const order = remembered ? [remembered, ...REGIONS.filter((r) => r !== remembered)] : REGIONS;
   let refused = 0;
+  const answers: string[] = [];
   for (const region of order) {
     const client = new AwsClient({
       accessKeyId: keys.keyId,
@@ -63,23 +75,17 @@ export async function signIn(keys: B2Keys): Promise<B2Session> {
     });
     const url = bucketUrl(region, keys.bucket);
     const status = await probe(client, url);
+    answers.push(`${region}: ${status || 'no readable answer'}`);
     if (status >= 200 && status < 300) {
       globalThis.localStorage?.setItem(REGION_KEY, region);
       return { client, bucketUrl: url, bucketName: keys.bucket };
     }
     if (status === 401 || status === 403) refused = status;
   }
+  const detail = `Website storage check, per region: ${answers.join(', ')}`;
   if (refused)
-    throw new ServiceError(
-      SERVICE,
-      refused,
-      "Backblaze didn't accept this key. Check it and paste it again.",
-    );
-  throw new ServiceError(
-    SERVICE,
-    0,
-    "The website couldn't open your storage. Wait a minute and try again; if it still fails, use the phone app for this step.",
-  );
+    throw new StorageOpenError(refused, "Backblaze didn't accept this key. Check it and paste it again.", detail);
+  throw new StorageOpenError(0, 'Your storage couldn’t be opened just now. Tap Start again in a few minutes.', detail);
 }
 
 async function send(session: B2Session, name: string, init: RequestInit): Promise<Response> {

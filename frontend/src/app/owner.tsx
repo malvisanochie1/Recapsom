@@ -89,6 +89,22 @@ function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
   );
 }
 
+/**
+ * What a known reason means and how it is fixed, written from the code that raises it. Unknown reasons
+ * get no hint: the reason and the details are the facts to go on.
+ */
+function fixFor(reason: string): string | null {
+  if (/manage other keys/i.test(reason))
+    return 'The engine refuses Backblaze keys that can create or delete other keys (writeKeys or deleteKeys).';
+  if (/key-refused/i.test(reason)) return 'Backblaze rejected the key ID or key. The user must paste the key again.';
+  if (/key-cannot-make-storage/i.test(reason))
+    return 'Backblaze answered "unauthorized" when the studio tried to create the storage with this key.';
+  if (/name-taken/i.test(reason)) return 'The storage name belongs to another Backblaze account. The app picks a new name on the next try.';
+  if (/still closed after reopening/i.test(reason))
+    return 'The storage job ran, but the website still could not read the bucket. Compare the per-region answers in the details.';
+  return null;
+}
+
 function ReportCard({ report }: { report: StudioReport }) {
   const [isOpen, setOpen] = useState(false);
   return (
@@ -105,7 +121,10 @@ function ReportCard({ report }: { report: StudioReport }) {
         {report.job ? ` · recap ${report.job}` : ''}
         {report.run ? ` · run ${report.run}` : ''}
       </Text>
-      <Text>{report.reason || 'The studio gave no reason. The last lines below show where it stopped.'}</Text>
+      <Text>{report.reason || 'No reason was given. The details below show where it stopped.'}</Text>
+      {report.reason && fixFor(report.reason) ? (
+        <Text className="text-sm text-gold">{fixFor(report.reason)}</Text>
+      ) : null}
       {report.log ? (
         <>
           <Pressable
@@ -114,7 +133,7 @@ function ReportCard({ report }: { report: StudioReport }) {
             className="flex-row items-center gap-2 py-1"
           >
             {isOpen ? <ChevronUp size={16} color={palette.gold} /> : <ChevronDown size={16} color={palette.gold} />}
-            <Text className="text-sm text-gold">{isOpen ? 'Hide the last lines' : 'Show the last lines'}</Text>
+            <Text className="text-sm text-gold">{isOpen ? 'Hide the details' : 'Show the details'}</Text>
           </Pressable>
           {isOpen ? (
             <ScrollView horizontal className="rounded-xl bg-black/40 p-3">

@@ -71,6 +71,41 @@ const LAGOS_TIME = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
 });
 
+// ---------- Keeping a report and telling the owner ----------
+
+interface Problem {
+  source: string;
+  job: string | null;
+  reason: string | null;
+  log: string | null;
+  run: string | null;
+}
+
+async function record(userId: string, problem: Problem): Promise<void> {
+  const [{ count }] = await sql<{ count: number }[]>`
+    select count(*)::int as count from public.studio_errors
+    where user_id = ${userId} and created_at > now() - interval '1 hour'`;
+  if (count >= REPORTS_PER_HOUR) return;
+  const { source, job, reason, log, run } = problem;
+  await sql`
+    insert into public.studio_errors (user_id, source, job_id, reason, log, run_id)
+    values (${userId}, ${source}, ${job}, ${reason}, ${log}, ${run})`;
+  const lastLines = (log ?? "").split("\n").slice(-12).join("\n");
+  await tellOwner(
+    [
+      "⚠️ A problem for a user",
+      `Who: ${await emailOf(userId)}`,
+      `Where: ${source}${job ? ` (recap ${job})` : ""}`,
+      `When: ${LAGOS_TIME.format(new Date())}`,
+      `Reason: ${reason ?? "none given; see the details"}`,
+      lastLines ? `\nDetails:\n${lastLines}` : "",
+      `\nAll reports: ${APP_LINK}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
 // ---------- Reports from studios ----------
 
 interface StudioReport {
@@ -90,34 +125,13 @@ async function fromStudio(report: StudioReport): Promise<Response> {
     select user_id from public.report_tokens where hash = ${await sha256(report.token)}`;
   if (!owner) return reply({ error: "unknown studio" }, 401);
 
-  const [{ count }] = await sql<{ count: number }[]>`
-    select count(*)::int as count from public.studio_errors
-    where user_id = ${owner.user_id} and created_at > now() - interval '1 hour'`;
-  if (count >= REPORTS_PER_HOUR) return reply({ ok: true, dropped: true });
-
-  const source = clip(report.source, 80) ?? "Studio";
-  const job = clip(report.job, 120);
-  const reason = clip(report.reason, 500);
-  const log = clip(report.log, 8000);
-  const run = typeof report.run === "string" && /^[0-9]{1,20}$/.test(report.run) ? report.run : null;
-  await sql`
-    insert into public.studio_errors (user_id, source, job_id, reason, log, run_id)
-    values (${owner.user_id}, ${source}, ${job}, ${reason}, ${log}, ${run})`;
-
-  const lastLines = (log ?? "").split("\n").slice(-12).join("\n");
-  await tellOwner(
-    [
-      "⚠️ A studio stopped",
-      `Who: ${await emailOf(owner.user_id)}`,
-      `What: ${source}${job ? ` (recap ${job})` : ""}`,
-      `When: ${LAGOS_TIME.format(new Date())}`,
-      `Reason: ${reason ?? "the studio gave none; see the last lines"}`,
-      lastLines ? `\nLast lines:\n${lastLines}` : "",
-      `\nAll reports: ${APP_LINK}`,
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  );
+  await record(owner.user_id, {
+    source: clip(report.source, 80) ?? "Studio",
+    job: clip(report.job, 120),
+    reason: clip(report.reason, 500),
+    log: clip(report.log, 8000),
+    run: typeof report.run === "string" && /^[0-9]{1,20}$/.test(report.run) ? report.run : null,
+  });
   return reply({ ok: true });
 }
 
@@ -181,7 +195,7 @@ async function listReports(): Promise<Response> {
   return reply({ reports: rows });
 }
 
-async function fromApp(request: Request, body: { action?: unknown; code?: unknown }): Promise<Response> {
+async function fromApp(request: Request, body: Record<string, unknown>): Promise<Response> {
   const userId = await signedInUser(request);
   if (!userId) return reply({ error: "Sign in first." }, 401);
   switch (body.action) {
@@ -191,6 +205,18 @@ async function fromApp(request: Request, body: { action?: unknown; code?: unknow
       return await sendCode(userId);
     case "confirm-code":
       return await confirmCode(userId, body.code);
+    case "problem": {
+      // A problem the app met itself (before or outside a studio run), sent by the signed-in person.
+      const problem = body as { where?: unknown; job?: unknown; reason?: unknown; detail?: unknown };
+      await record(userId, {
+        source: `App: ${clip(problem.where, 70) ?? "unknown"}`,
+        job: clip(problem.job, 120),
+        reason: clip(problem.reason, 500),
+        log: clip(problem.detail, 8000),
+        run: null,
+      });
+      return reply({ ok: true });
+    }
     case "list":
       if (!(await isOwner(userId))) return reply({ error: "Only the owner can open this." }, 403);
       return await listReports();
@@ -203,7 +229,7 @@ Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
   if (request.method !== "POST") return reply({ error: "not found" }, 404);
   try {
-    const body = (await request.json().catch(() => ({}))) as StudioReport & { action?: unknown; code?: unknown };
+    const body = (await request.json().catch(() => ({}))) as StudioReport & Record<string, unknown>;
     if (typeof body.token === "string") return await fromStudio(body);
     return await fromApp(request, body);
   } catch (error) {

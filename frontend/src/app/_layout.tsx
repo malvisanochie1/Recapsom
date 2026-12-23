@@ -14,6 +14,7 @@ import { AppState, Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { reportProblem } from '@/features/reports/reports.api';
 import { LockGate } from '@/features/security/LockGate';
 import { palette } from '@/theme';
 
@@ -64,15 +65,19 @@ export default function RootLayout() {
  * Plain components only: this must work even when the app's own pieces are what failed.
  */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  // The person sees a calm screen; the exact error and where it happened go to the owner.
+  useEffect(() => {
+    reportProblem({
+      where: 'App crash',
+      reason: String(error?.message ?? error).slice(0, 500),
+      detail: String(error?.stack ?? '').slice(0, 4000),
+    });
+  }, [error]);
   return (
     <View style={{ flex: 1, backgroundColor: palette.ink, justifyContent: 'center', padding: '8%', gap: 16 }}>
       <Text style={{ color: palette.text, fontSize: 22, fontWeight: '700' }}>Something went wrong</Text>
       <Text style={{ color: palette.muted, fontSize: 15, lineHeight: 22 }}>
-        Your keys and recaps are safe. Tap Try again. If this keeps happening, send a screenshot of this
-        screen.
-      </Text>
-      <Text style={{ color: palette.faint, fontSize: 12 }} selectable>
-        {String(error?.message ?? error).slice(0, 300)}
+        Your keys and recaps are safe. Tap Try again.
       </Text>
       <Pressable
         accessibilityRole="button"

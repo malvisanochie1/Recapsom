@@ -75,3 +75,24 @@ export function confirmOwnerCode(code: string): Promise<unknown> {
 export async function listReports(): Promise<StudioReport[]> {
   return (await call<{ reports: StudioReport[] }>({ action: 'list' })).reports;
 }
+
+/**
+ * Sends a problem the app met itself to the owner: where it happened, the exact reason and any
+ * details. Never contains keys. Fire and forget: reporting must never get in the person's way.
+ */
+export function reportProblem(problem: { where: string; reason: string; detail?: string; job?: string }): void {
+  if (!hasAccounts) return;
+  void call({ action: 'problem', ...problem }).catch(() => undefined);
+}
+
+/** The exact reason behind an error, for a report: its message plus any service and status. */
+export function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    const extra = error as Error & { service?: string; status?: number; reason?: string };
+    const parts = [extra.service, extra.status !== undefined ? `status ${extra.status}` : '', extra.reason]
+      .filter(Boolean)
+      .join(', ');
+    return parts ? `${error.message} (${parts})` : error.message;
+  }
+  return String(error);
+}
