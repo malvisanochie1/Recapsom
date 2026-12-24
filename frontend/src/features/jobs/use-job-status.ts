@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { describeError, reportProblem } from '@/features/reports/reports.api';
+
 import { fetchStatus } from './jobs.api';
 
 /**
@@ -11,10 +13,25 @@ const WATCH_POLL_MS = 3 * 60_000;
 const LIST_STALE_MS = 10 * 60_000;
 const LONGEST_JOB_MS = 7 * 60 * 60_000;
 
+/** Jobs whose status couldn't be read were already reported this session (one report each, not every retry). */
+const reported = new Set<string>();
+
+async function readStatus(id: string) {
+  try {
+    return await fetchStatus(id);
+  } catch (error) {
+    if (!reported.has(id)) {
+      reported.add(id);
+      reportProblem({ where: 'Reading a recap’s progress', reason: describeError(error), job: id });
+    }
+    throw error;
+  }
+}
+
 export function useJobStatus(id: string, createdAt: number | undefined, { watch }: { watch: boolean }) {
   return useQuery({
     queryKey: ['job', id],
-    queryFn: () => fetchStatus(id),
+    queryFn: () => readStatus(id),
     staleTime: watch ? 60_000 : LIST_STALE_MS,
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {

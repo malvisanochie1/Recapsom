@@ -25,7 +25,7 @@ export function stageLabel(stage: Stage | undefined, recap?: number, of?: number
 }
 
 export function JobCard({ job }: { job: JobEntry }) {
-  const { data } = useJobStatus(job.id, job.createdAt, { watch: false });
+  const { data, isError } = useJobStatus(job.id, job.createdAt, { watch: false });
   const date = new Date(job.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
     <PressableScale
@@ -38,9 +38,12 @@ export function JobCard({ job }: { job: JobEntry }) {
           {job.title}
         </Text>
         <Text variant="muted">
-          {date} · {job.recaps} recaps
+          {date} · {job.recaps} {job.recaps === 1 ? 'recap' : 'recaps'}
         </Text>
-        <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
+        <StatusPill
+          label={isError && !data ? 'Couldn’t check, open to retry' : stageLabel(data?.stage, data?.recap, data?.of)}
+          tone={isError && !data ? 'danger' : stageTone(data?.stage)}
+        />
       </View>
       <ChevronRight size={20} color={palette.faint} />
     </PressableScale>
