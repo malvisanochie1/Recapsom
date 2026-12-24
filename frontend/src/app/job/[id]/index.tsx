@@ -1,10 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Square, Trash2 } from 'lucide-react-native';
+import { Ban, Check, Copy, Crosshair, Download, Link2Off, Play, Send, Square, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
 import { Screen } from '@/components/layout/Screen';
@@ -16,6 +16,7 @@ import { Text } from '@/components/ui/Text';
 import { deleteJob } from '@/features/account/account.api';
 import { latestRecapRun } from '@/features/github/github.api';
 import { isAiAllowanceStop, nextAiRefill } from '@/features/jobs/ai-refill';
+import { downloadName, storageName, VIDEO_LABELS, videosOf, type VideoKind } from '@/features/jobs/downloads';
 import { explainStop } from '@/features/jobs/stop-reason';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, stopJob, storage } from '@/features/jobs/jobs.api';
@@ -27,6 +28,7 @@ import { PostSheet } from '@/features/posting/components/PostSheet';
 import { caption } from '@/features/posting/platforms';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
+import { downloadUrl } from '@/features/storage/b2.api';
 import { switchOffLink } from '@/features/storage/links';
 import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
@@ -70,14 +72,70 @@ function Progress({ stage }: { stage: Stage }) {
   );
 }
 
-function ResultCard({
+/** Saves each finished video straight to the device, named by its YouTube title. */
+function Downloads({
   result,
   movieTitle,
   jobId,
+  recaps,
 }: {
   result: RecapResult;
   movieTitle: string;
   jobId: string;
+  recaps: number;
+}) {
+  const [busy, setBusy] = useState<VideoKind | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const download = async (kind: VideoKind) => {
+    setBusy(kind);
+    setError(null);
+    try {
+      const url = await downloadUrl(
+        await storage(),
+        storageName(jobId, result.number, kind),
+        downloadName(result, movieTitle, recaps, kind),
+      );
+      await Linking.openURL(url);
+    } catch {
+      setError('The download couldn’t start just now. Try again in a minute.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <View className="gap-2">
+      <Text variant="label">Download</Text>
+      <View className="flex-row flex-wrap gap-2">
+        {videosOf(result).map((kind) => (
+          <Button
+            key={kind}
+            label={VIDEO_LABELS[kind]}
+            variant="secondary"
+            icon={Download}
+            className="min-w-[30%] flex-1"
+            loading={busy === kind}
+            disabled={busy !== null && busy !== kind}
+            onPress={() => void download(kind)}
+          />
+        ))}
+      </View>
+      {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+    </View>
+  );
+}
+
+function ResultCard({
+  result,
+  movieTitle,
+  jobId,
+  recaps,
+}: {
+  result: RecapResult;
+  movieTitle: string;
+  jobId: string;
+  recaps: number;
 }) {
   const [isPosting, setPosting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -120,6 +178,7 @@ function ResultCard({
       ) : (
         <Button label="Watch" icon={Play} onPress={() => void WebBrowser.openBrowserAsync(result.link)} />
       )}
+      <Downloads result={result} movieTitle={movieTitle} jobId={jobId} recaps={recaps} />
       <Button label="Ready to post" variant="secondary" icon={Send} onPress={() => setPosting(true)} />
       <Button
         label="Adjust zooms"
@@ -279,7 +338,12 @@ export default function JobScreen() {
       </Appear>
       {(data?.results ?? []).map((result, index) => (
         <Appear key={result.number} step={index + 1}>
-          <ResultCard result={result} movieTitle={job?.title ?? ''} jobId={id} />
+          <ResultCard
+            result={result}
+            movieTitle={job?.title ?? ''}
+            jobId={id}
+            recaps={job?.recaps ?? data?.results?.length ?? 1}
+          />
         </Appear>
       ))}
     </Screen>

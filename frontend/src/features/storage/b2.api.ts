@@ -1,9 +1,12 @@
 import { requestJson, ServiceError } from '@/lib/http';
 
+import { attachment } from './disposition';
 import { sha1Hex } from './sha1';
 
 const SERVICE = 'Backblaze';
 const AUTH_URL = 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account';
+// Long enough for a big video on a slow connection to finish downloading.
+const DOWNLOAD_SECONDS = 6 * 3600;
 
 export interface B2Keys {
   keyId: string;
@@ -114,4 +117,16 @@ export async function signedFolder(session: B2Session, prefix: string, seconds =
 export async function signedFileUrls(session: B2Session, prefix: string, names: string[]): Promise<string[]> {
   const key = await signedFolder(session, prefix);
   return names.map((name) => `${fileUrl(session, name)}?Authorization=${encodeURIComponent(key)}`);
+}
+
+/** A link that downloads one private file under the given name, valid for a few hours. */
+export async function downloadUrl(session: B2Session, name: string, fileName: string): Promise<string> {
+  const disposition = attachment(fileName);
+  const reply = await call<{ authorizationToken: string }>(session, 'b2_get_download_authorization', {
+    bucketId: session.bucketId,
+    fileNamePrefix: name,
+    validDurationInSeconds: DOWNLOAD_SECONDS,
+    b2ContentDisposition: disposition,
+  });
+  return `${fileUrl(session, name)}?Authorization=${encodeURIComponent(reply.authorizationToken)}&b2ContentDisposition=${encodeURIComponent(disposition)}`;
 }

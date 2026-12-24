@@ -2,6 +2,8 @@ import { AwsClient } from 'aws4fetch';
 
 import { ServiceError } from '@/lib/http';
 
+import { attachment } from './disposition';
+
 /**
  * Storage for the web app. Browsers can only reach Backblaze through its S3-compatible API,
  * and only from the site origin allowed in the bucket's CORS rules. The phone app uses the
@@ -19,6 +21,8 @@ const REGIONS = [
   'ca-east-006',
 ];
 const LINK_SECONDS = 3600;
+// Long enough for a big video on a slow connection to finish downloading.
+const DOWNLOAD_SECONDS = 6 * 3600;
 
 export interface B2Keys {
   keyId: string;
@@ -147,4 +151,14 @@ export function xmlValues(xml: string, tag: string): string[] {
       .replace(/&quot;/g, '"')
       .replace(/&apos;/g, "'"),
   );
+}
+
+/** A link that downloads one private file under the given name, valid for a few hours. */
+export async function downloadUrl(session: B2Session, name: string, fileName: string): Promise<string> {
+  const query = `X-Amz-Expires=${DOWNLOAD_SECONDS}&response-content-disposition=${encodeURIComponent(attachment(fileName))}`;
+  const signed = await session.client.sign(`${objectUrl(session, name)}?${query}`, {
+    method: 'GET',
+    aws: { signQuery: true },
+  });
+  return signed.url;
 }
