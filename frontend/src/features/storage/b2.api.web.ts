@@ -100,10 +100,14 @@ async function send(session: B2Session, name: string, init: RequestInit): Promis
     throw new ServiceError(SERVICE, 0, `Couldn't reach ${SERVICE}. Check your connection and try again.`);
   }
   if (!response.ok && response.status !== 404) {
-    throw new ServiceError(
-      SERVICE,
+    // Backblaze says exactly why in the reply (AccessDenied, SignatureDoesNotMatch…): kept for the owner's report.
+    const reply = await response.text().catch(() => '');
+    const code = xmlValues(reply, 'Code')[0] ?? 'no code';
+    const message = xmlValues(reply, 'Message')[0] ?? '';
+    throw new StorageOpenError(
       response.status,
       `${SERVICE} refused the request (error ${response.status}).`,
+      `${init.method ?? 'GET'} ${name}: ${code}${message ? ` (${message})` : ''}`,
     );
   }
   return response;

@@ -22,7 +22,13 @@ async function readStatus(id: string) {
   } catch (error) {
     if (!reported.has(id)) {
       reported.add(id);
-      reportProblem({ where: 'Reading a recap’s progress', reason: describeError(error), job: id });
+      const detail = (error as { detail?: unknown }).detail;
+      reportProblem({
+        where: 'Reading a recap’s progress',
+        reason: describeError(error),
+        detail: typeof detail === 'string' ? detail : undefined,
+        job: id,
+      });
     }
     throw error;
   }
