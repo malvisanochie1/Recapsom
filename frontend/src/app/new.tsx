@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
-import { createJob, newUploadName, storage, type MovieSource } from '@/features/jobs/jobs.api';
+import { createJob, newUploadName, retryStorage, storage, type MovieSource } from '@/features/jobs/jobs.api';
 import { VoicePreview } from '@/features/jobs/components/VoicePreview';
 import { saveJob } from '@/features/account/account.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
@@ -133,6 +133,7 @@ export default function NewRecap() {
       if (kind === 'file') {
         if (!file) throw new Error('Choose the movie file first.');
         setStage('Opening your storage…');
+        retryStorage();
         const session = await storage();
         setStage(null);
         setProgress(0);

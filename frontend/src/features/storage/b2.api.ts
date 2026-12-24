@@ -19,6 +19,17 @@ export interface B2Session {
   bucketName: string;
 }
 
+/** A failed sign-in with what each region answered. Only the website raises it; kept here so both builds share one type. */
+export class StorageOpenError extends ServiceError {
+  constructor(
+    status: number,
+    message: string,
+    readonly detail: string,
+  ) {
+    super(SERVICE, status, message);
+  }
+}
+
 function basicAuth(keyId: string, appKey: string): string {
   return `Basic ${globalThis.btoa(`${keyId}:${appKey}`)}`;
 }
