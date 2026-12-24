@@ -15,6 +15,7 @@ import { StatusPill } from '@/components/ui/StatusPill';
 import { Text } from '@/components/ui/Text';
 import { deleteJob } from '@/features/account/account.api';
 import { latestRecapRun } from '@/features/github/github.api';
+import { isAiAllowanceStop, nextAiRefill } from '@/features/jobs/ai-refill';
 import { explainStop } from '@/features/jobs/stop-reason';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, storage } from '@/features/jobs/jobs.api';
@@ -216,7 +217,12 @@ export default function JobScreen() {
         <Card className="gap-5">
           <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
           {stage === 'failed' ? (
-            <StoppedJob id={id} reason={data?.reason} onResumed={() => void refetch()} />
+            <StoppedJob
+              id={id}
+              reason={data?.reason}
+              stoppedAt={data?.updated ? data.updated * 1000 : undefined}
+              onResumed={() => void refetch()}
+            />
           ) : (
             <Progress stage={stage} />
           )}
@@ -246,12 +252,33 @@ export default function JobScreen() {
   );
 }
 
+const REFILL_TIME = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true });
+
 /** Why a job stopped, in plain words, with the way forward: free up storage when that is the cause, then resume. */
-function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; onResumed: () => void }) {
+function StoppedJob({
+  id,
+  reason,
+  stoppedAt,
+  onResumed,
+}: {
+  id: string;
+  reason?: string;
+  stoppedAt?: number;
+  onResumed: () => void;
+}) {
   const [isBusy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now);
   const text = reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : 'The job stopped.';
   const isStorageFull = /storage is full/i.test(reason ?? '');
+  // Out of AI allowance: resuming before it refills would only stop again, so the button waits for it.
+  const refillAt = isAiAllowanceStop(reason) ? nextAiRefill(stoppedAt ?? now) : null;
+  const isWaiting = refillAt !== null && now < refillAt;
+  useEffect(() => {
+    if (!isWaiting) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [isWaiting]);
 
   const resume = async () => {
     setBusy(true);
@@ -273,7 +300,12 @@ function StoppedJob({ id, reason, onResumed }: { id: string; reason?: string; on
         <Button label="Free up storage" variant="secondary" onPress={() => router.push('/(tabs)/settings')} />
       ) : null}
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
-      <Button label="Resume" onPress={() => void resume()} loading={isBusy} />
+      <Button
+        label={isWaiting ? `Resume after ${REFILL_TIME.format(refillAt)}` : 'Resume'}
+        onPress={() => void resume()}
+        loading={isBusy}
+        disabled={isWaiting}
+      />
       <Text variant="muted">Recaps already finished are kept; it continues with the rest.</Text>
     </View>
   );
