@@ -69,6 +69,7 @@ export async function startRecapJob(
 }
 
 export interface StudioRun {
+  id: number;
   status: 'queued' | 'in_progress' | 'completed' | string;
   conclusion: string | null;
   createdAt: number;
@@ -108,6 +109,7 @@ export async function latestRecapRun(
     );
   if (!found) return null;
   const run: StudioRun = {
+    id: found.id,
     status: found.status,
     conclusion: found.conclusion,
     createdAt: Date.parse(found.created_at),
@@ -125,6 +127,14 @@ export async function latestRecapRun(
     run.reason = await stopReason(token, repo, found.id);
   }
   return run;
+}
+
+/** Stops a studio run at once; whatever it already finished stays saved. */
+export async function cancelRun(token: string, repo: Repo, runId: number): Promise<void> {
+  await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/runs/${runId}/cancel`, {
+    method: 'POST',
+    headers: headers(token),
+  });
 }
 
 /** True when the repository already has a job workflow (the owner's does; a new friend's does not). */

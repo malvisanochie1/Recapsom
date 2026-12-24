@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Trash2 } from 'lucide-react-native';
+import { Ban, Check, Copy, Crosshair, Link2Off, Play, Send, Square, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -18,7 +18,7 @@ import { latestRecapRun } from '@/features/github/github.api';
 import { isAiAllowanceStop, nextAiRefill } from '@/features/jobs/ai-refill';
 import { explainStop } from '@/features/jobs/stop-reason';
 import { blockMovie } from '@/features/jobs/blocklist';
-import { resumeJob, storage } from '@/features/jobs/jobs.api';
+import { resumeJob, stopJob, storage } from '@/features/jobs/jobs.api';
 import { stageLabel, stageTone } from '@/features/jobs/components/JobCard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import type { RecapResult, Stage } from '@/features/jobs/jobs.types';
@@ -209,23 +209,57 @@ export default function JobScreen() {
   const stage = data?.stage ?? 'queued';
   // Set once the studio has really taken the recap; only then can the person safely close the app.
   const [isAccepted, setAccepted] = useState(false);
-  const isRunning = stage === 'starting' || stage === 'studying' || stage === 'making' || (stage === 'queued' && isAccepted);
+  const isWorking = stage === 'starting' || stage === 'studying' || stage === 'making';
+  // The engine writes its own progress, so a run stopped from outside (by the person, or a crash) leaves
+  // the last stage showing. While it shows working, the studio's run is checked too.
+  const studioRun = useQuery({
+    queryKey: ['studio-run-ended', id],
+    queryFn: async () => {
+      const values = await loadValues();
+      const repo = parseRepo(values.githubRepo ?? '');
+      if (!repo || !values.githubToken || !job) return null;
+      return latestRecapRun(values.githubToken, repo, job.createdAt, id);
+    },
+    enabled: isWorking && Boolean(job),
+    refetchInterval: 60_000,
+  });
+  const endedRun =
+    isWorking && studioRun.data?.status === 'completed' && studioRun.data.conclusion !== 'success'
+      ? studioRun.data
+      : null;
+  const isRunning = (isWorking && !endedRun) || (stage === 'queued' && isAccepted);
 
   return (
     <Screen header={<Header title={job?.title ?? 'Recap'} />} footer={<DeleteRecap id={id} />}>
       <Appear>
         <Card className="gap-5">
           <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
-          {stage === 'failed' ? (
+          {stage === 'failed' || endedRun ? (
             <StoppedJob
               id={id}
-              reason={data?.reason}
+              reason={
+                stage === 'failed'
+                  ? data?.reason
+                  : endedRun?.conclusion === 'cancelled'
+                    ? 'you stopped this recap. Nothing more is being used.'
+                    : explainStop(endedRun?.reason ?? '')
+              }
               stoppedAt={data?.updated ? data.updated * 1000 : undefined}
-              onResumed={() => void refetch()}
+              onResumed={() => {
+                void refetch();
+                void studioRun.refetch();
+              }}
             />
           ) : (
             <Progress stage={stage} />
           )}
+          {isRunning && job ? (
+            <StopRecap
+              id={id}
+              createdAt={job.createdAt}
+              onStopped={() => void studioRun.refetch()}
+            />
+          ) : null}
           {stage === 'queued' && job ? (
             <StudioLive
               id={id}
@@ -253,6 +287,51 @@ export default function JobScreen() {
 }
 
 const REFILL_TIME = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true });
+
+/** Stops a running recap after one confirm, so it uses no more of today's allowance. */
+function StopRecap({ id, createdAt, onStopped }: { id: string; createdAt: number; onStopped: () => void }) {
+  const [state, setState] = useState<'idle' | 'confirming' | 'stopping'>('idle');
+  const [message, setMessage] = useState<string | null>(null);
+
+  const stop = async () => {
+    setState('stopping');
+    setMessage(null);
+    try {
+      const stopped = await stopJob(id, createdAt);
+      if (!stopped) setMessage('It had already finished or stopped.');
+      // GitHub takes a few seconds to wind the run down before it shows as stopped.
+      setTimeout(onStopped, 8_000);
+      onStopped();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setState('idle');
+    }
+  };
+
+  return (
+    <View className="gap-2">
+      {state === 'confirming' ? (
+        <View className="gap-3">
+          <Text>Stop this recap? Whatever it already finished is kept, and you can resume it later.</Text>
+          <View className="flex-row gap-3">
+            <Button label="Keep going" variant="secondary" className="flex-1" onPress={() => setState('idle')} />
+            <Button label="Stop" variant="danger" className="flex-1" onPress={() => void stop()} />
+          </View>
+        </View>
+      ) : (
+        <Button
+          label="Stop this recap"
+          variant="secondary"
+          icon={Square}
+          loading={state === 'stopping'}
+          onPress={() => setState('confirming')}
+        />
+      )}
+      {message ? <Text className="text-sm text-muted">{message}</Text> : null}
+    </View>
+  );
+}
 
 /** Why a job stopped, in plain words, with the way forward: free up storage when that is the cause, then resume. */
 function StoppedJob({

@@ -1,6 +1,6 @@
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
-import { reopenStudioStorage, startRecapJob } from '@/features/github/github.api';
+import { cancelRun, latestRecapRun, reopenStudioStorage, startRecapJob } from '@/features/github/github.api';
 import { connectStudioReports, describeError, reportProblem } from '@/features/reports/reports.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
@@ -201,6 +201,20 @@ export async function fetchStatus(id: string): Promise<JobStatus | null> {
     if (data?.status) return data.status as JobStatus;
   }
   return readJson<JobStatus>(await storage(), `jobs/${id}/status.json`);
+}
+
+/**
+ * Stops a recap that is running in the studio, so it uses no more of the day's allowance. Returns
+ * false when there was nothing running to stop.
+ */
+export async function stopJob(id: string, createdAt: number): Promise<boolean> {
+  const values = await loadValues();
+  const repo = parseRepo(values.githubRepo ?? '');
+  if (!repo || !values.githubToken) throw new Error('Connect GitHub in Settings first.');
+  const run = await latestRecapRun(values.githubToken, repo, createdAt, id);
+  if (!run || run.status === 'completed') return false;
+  await cancelRun(values.githubToken, repo, run.id);
+  return true;
 }
 
 /**
