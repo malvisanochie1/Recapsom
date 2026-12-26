@@ -1,4 +1,4 @@
-import { latestRecapRun } from '@/features/github/github.api';
+import { latestRecapRun, recapQueue } from '@/features/github/github.api';
 import { fetchStatus, resumeJob, revoiceJob } from '@/features/jobs/jobs.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import { STAGE_LABELS, type JobStatus } from '@/features/jobs/jobs.types';
@@ -91,14 +91,25 @@ function describe(job: Recent): string {
 }
 
 /** What the assistant knows before it answers: the latest recaps and today's room, in a few lines. */
+/** "Making now: 1 · Waiting in line: 0", read from the studio itself, or '' when it can't be read. */
+async function queueLine(): Promise<string> {
+  const values = await loadValues();
+  const repo = parseRepo(values.githubRepo ?? '');
+  if (!repo || !values.githubToken) return '';
+  const queue = await withTimeout(recapQueue(values.githubToken, repo), READ_LIMIT_MS, null).catch(() => null);
+  return queue ? `Making now: ${queue.running} · Waiting in line: ${queue.waiting} (one runs at a time).` : '';
+}
+
 export async function liveState(): Promise<string> {
-  const [jobs, credits, values] = await Promise.all([
+  const [jobs, credits, values, queue] = await Promise.all([
     recentJobs().catch(() => [] as Recent[]),
     fetchCredits().catch(() => null),
     loadValues(),
+    queueLine(),
   ]);
   return [
     jobs.length ? `Latest recaps:\n${jobs.map((job) => `- ${describe(job)}`).join('\n')}` : 'No recaps yet.',
+    queue || 'Queue unknown.',
     credits
       ? `Today: ${credits.made} made, ${credits.left} more fit (${Math.round(credits.usedShare * 100)}% used).`
       : 'Credits unknown.',
@@ -124,11 +135,11 @@ export async function act(plan: Plan): Promise<Reply> {
         };
       }
       case 'status': {
-        const jobs = await recentJobs();
+        const [jobs, queue] = await Promise.all([recentJobs(), queueLine()]);
         if (!jobs.length)
           return { text: 'You have no recaps yet.', buttons: [{ label: 'Make one', route: '/new' }] };
         return {
-          text: `${reply}\n\n${jobs.map(describe).join('\n')}`.trim(),
+          text: [reply, jobs.map(describe).join('\n'), queue].filter(Boolean).join('\n\n').trim(),
           buttons: jobs
             .slice(0, 3)
             .map((job) => ({ label: job.title.slice(0, 28), route: `/job/${job.id}` })),

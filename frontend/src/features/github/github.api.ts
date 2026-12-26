@@ -129,6 +129,20 @@ export async function latestRecapRun(
   return run;
 }
 
+/** How many recaps the studio is making now and how many wait their turn (one runs at a time). */
+export async function recapQueue(token: string, repo: Repo): Promise<{ running: number; waiting: number }> {
+  const count = async (state: 'in_progress' | 'queued') =>
+    (
+      await requestJson<{ total_count?: number }>(
+        SERVICE,
+        `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/runs?status=${state}&per_page=1`,
+        { headers: headers(token) },
+      )
+    ).total_count ?? 0;
+  const [running, waiting] = await Promise.all([count('in_progress'), count('queued')]);
+  return { running, waiting };
+}
+
 /** Stops a studio run at once; whatever it already finished stays saved. */
 export async function cancelRun(token: string, repo: Repo, runId: number): Promise<void> {
   await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/runs/${runId}/cancel`, {

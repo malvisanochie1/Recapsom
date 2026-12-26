@@ -16,6 +16,10 @@ const SECRET_NAMES = [
   'B2_BUCKET_NAME',
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_CHAT_ID',
+  // Optional: with these, videos of any size go to Telegram as files, and recaps credit the film's makers.
+  'TELEGRAM_API_ID',
+  'TELEGRAM_API_HASH',
+  'TMDB_TOKEN',
 ];
 
 const SECRET_ENV = SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
@@ -63,6 +67,18 @@ on:
       minutes:
         default: "10"
         type: string
+      voice:
+        default: ""
+        type: string
+      language:
+        default: ""
+        type: string
+      captions:
+        default: ""
+        type: string
+      speed:
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -82,9 +98,19 @@ ${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAPS: \${{ inputs.recaps }}
           MINUTES: \${{ inputs.minutes }}
+          VOICE: \${{ inputs.voice }}
+          LANGUAGE: \${{ inputs.language }}
+          CAPTIONS: \${{ inputs.captions }}
+          SPEED: \${{ inputs.speed }}
         run: |
           set +e
-          ${ENGINE} run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" ${KEEP_OUTPUT}
+          # Blank choices keep what the job itself asked for.
+          choices=()
+          if [ -n "$VOICE" ]; then choices+=(--voice "$VOICE"); fi
+          if [ -n "$LANGUAGE" ]; then choices+=(--language "$LANGUAGE"); fi
+          if [ -n "$CAPTIONS" ]; then choices+=(--captions "$CAPTIONS"); fi
+          if [ -n "$SPEED" ]; then choices+=(--speed "$SPEED"); fi
+          ${ENGINE} run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" "\${choices[@]}" ${KEEP_OUTPUT}
           code=\${PIPESTATUS[0]}
           if [ "$code" = "1" ]; then
             curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \\
@@ -125,6 +151,39 @@ ${SECRET_ENV}
           RECAP: \${{ inputs.recap }}
         run: |
           ${ENGINE} rerender --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
+${REPORT_STEP}`;
+
+const KIT_WORKFLOW = `name: Posting kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: string
+      recap:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kit
+  cancel-in-progress: false
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Posting kit
+        env:
+${SECRET_ENV}
+          JOB: \${{ inputs.job }}
+          RECAP: \${{ inputs.recap }}
+        run: |
+          ${ENGINE} kit --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
 ${REPORT_STEP}`;
 
 const SUGGEST_WORKFLOW = `name: Suggest movies
@@ -216,6 +275,7 @@ export const PREPARE_STORAGE_WORKFLOW_FILE = 'prepare-storage.yml';
 export const STUDIO_WORKFLOWS = [
   { path: '.github/workflows/recap.yml', content: RECAP_WORKFLOW },
   { path: '.github/workflows/rerender.yml', content: RERENDER_WORKFLOW },
+  { path: '.github/workflows/kit.yml', content: KIT_WORKFLOW },
   { path: `.github/workflows/${SUGGEST_WORKFLOW_FILE}`, content: SUGGEST_WORKFLOW },
   { path: `.github/workflows/${FREE_STORAGE_WORKFLOW_FILE}`, content: FREE_STORAGE_WORKFLOW },
   { path: `.github/workflows/${PREPARE_STORAGE_WORKFLOW_FILE}`, content: PREPARE_STORAGE_WORKFLOW },

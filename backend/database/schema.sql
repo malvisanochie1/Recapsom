@@ -172,3 +172,16 @@ create table if not exists public.owner_codes (
 );
 alter table public.owner_codes enable row level security;
 revoke all on public.owner_codes from anon, authenticated;
+
+-- Every user's own Telegram bot, linked by their app so it can chat like the owner's. The keys the bot
+-- needs to act in their studio are sealed (AES-GCM, server-only key); Telegram proves each update with
+-- the secret it was given for that bot, of which only the SHA-256 is kept.
+create table if not exists public.bot_studios (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  chat_id text not null check (chat_id ~ '^-?[0-9]{1,20}$'),
+  secret_hash text not null unique check (secret_hash ~ '^[0-9a-f]{64}$'),
+  sealed text not null check (char_length(sealed) < 8000),
+  updated_at timestamptz not null default now()
+);
+alter table public.bot_studios enable row level security;
+revoke all on public.bot_studios from anon, authenticated;

@@ -5,6 +5,7 @@ import * as Crypto from 'expo-crypto';
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { saveSecrets, syncStudioWorkflows, type Repo } from '@/features/github/github.api';
+import { loadValues } from '@/features/setup/keys.store';
 
 const FUNCTION = 'report';
 
@@ -19,6 +20,48 @@ async function connect(githubToken: string, repo: Repo): Promise<void> {
     .insert({ hash: bytesToHex(sha256(utf8ToBytes(token))) });
   if (error) throw new Error(error.message);
   await saveSecrets(githubToken, repo, { RECAPSOM_REPORT_TOKEN: token });
+  await linkTelegramBrain();
+}
+
+async function callStudio<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase().functions.invoke<T & { error?: string }>('studio', { body });
+  if (error) {
+    const context = (error as { context?: Response }).context;
+    const message = await context
+      ?.json()
+      .then((reply: { error?: string }) => reply.error)
+      .catch(() => undefined);
+    throw new Error(message ?? 'This isn’t available right now. Try again shortly.');
+  }
+  if (!data) throw new Error('This isn’t available right now. Try again shortly.');
+  return data;
+}
+
+/**
+ * Gives this person's own Telegram bot the same chat brain as the owner's: their keys go to the
+ * server sealed, and Telegram is pointed at it. Done on every app start (it only refreshes the keys
+ * when the bot is already linked) and right after Telegram is set up.
+ */
+export async function linkTelegramBrain(): Promise<void> {
+  if (!hasAccounts) return;
+  const values = await loadValues();
+  if (!values.telegramToken || !values.telegramChatId) return;
+  try {
+    await callStudio({
+      action: 'link',
+      botToken: values.telegramToken,
+      chatId: values.telegramChatId,
+      githubToken: values.githubToken,
+      githubRepo: values.githubRepo,
+      groqKey: values.groqKey,
+      b2KeyId: values.b2KeyId,
+      b2AppKey: values.b2AppKey,
+      b2Bucket: values.b2Bucket,
+    });
+  } catch (error) {
+    reportProblem({ where: 'Linking Telegram', reason: describeError(error) });
+    throw error;
+  }
 }
 
 /**

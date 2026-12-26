@@ -171,7 +171,7 @@ export async function verifyStep(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          text: '✅ Recapsom is connected. Your links will arrive here.',
+          text: '✅ Recapsom is connected. Your recaps arrive here, and you can talk to me here to start one, check progress or see your credits.',
         }),
       });
       return 'A test message is on its way to your Telegram.';

@@ -1,22 +1,60 @@
 /**
- * Recapsom's Telegram bot: start recaps from the owner's chat.
+ * Recapsom's Telegram bot: start and follow recaps from your own chat.
  *
- * Runs as a Supabase Edge Function behind Telegram's webhook. Only the owner's private chat is
- * answered; every request must carry the webhook secret. Send a movie (or a link) with a note in
- * your own words; the bot fills in what the note says, asks with buttons for the rest, then writes
- * the job to storage and starts the Recap workflow. Videos and progress come back to the same chat.
+ * Runs as a Supabase Edge Function behind Telegram's webhook. Every Recapsom user's own bot points
+ * here: the owner's with the keys in this function's secrets, everyone else's with the keys their app
+ * linked (sealed in bot_studios, opened only here). A request is answered only when it carries the
+ * secret Telegram was given for that bot, and only in that bot's own private chat. Send a movie (or a
+ * link) with a note in your own words; the bot fills in what the note says, asks with buttons for the
+ * rest, then writes the job to that person's storage and starts the Recap workflow in their studio.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+
 // deno-lint-ignore no-import-prefix -- deployed as a single file, so the version is pinned here
 import postgres from "npm:postgres@3.4.5";
 
 const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
 
-const BOT_TOKEN = env("BOT_TOKEN");
-const OWNER_CHAT_ID = env("OWNER_CHAT_ID");
-const WEBHOOK_SECRET = env("WEBHOOK_SECRET");
-const GITHUB_TOKEN = env("GITHUB_TOKEN");
-const GITHUB_REPO = env("GITHUB_REPO");
-const GROQ_KEY = env("GROQ_KEY");
+const OWNER_WEBHOOK_SECRET = env("WEBHOOK_SECRET");
+// The voice samples and the shared trending lists live with the owner, for every studio.
+const OWNER_REPO = env("GITHUB_REPO");
+
+/** Whose bot this update came to, with the keys to act in their studio. */
+interface Studio {
+  isOwner: boolean;
+  userId: string | null;
+  botToken: string;
+  chatId: string;
+  githubToken: string;
+  githubRepo: string;
+  groqKey: string;
+  b2KeyId: string;
+  b2AppKey: string;
+  b2Bucket: string;
+}
+
+const current = new AsyncLocalStorage<Studio>();
+// Belt and braces: the studio of the update being handled, should the runtime ever lose the context above.
+let handling: Studio | null = null;
+
+function studio(): Studio {
+  const found = current.getStore() ?? handling;
+  if (!found) throw new Error("no studio for this update");
+  return found;
+}
+
+const OWNER_STUDIO: Studio = {
+  isOwner: true,
+  userId: null,
+  botToken: env("BOT_TOKEN"),
+  chatId: env("OWNER_CHAT_ID"),
+  githubToken: env("GITHUB_TOKEN"),
+  githubRepo: env("GITHUB_REPO"),
+  groqKey: env("GROQ_KEY"),
+  b2KeyId: env("B2_KEY_ID"),
+  b2AppKey: env("B2_APP_KEY"),
+  b2Bucket: env("B2_BUCKET_NAME"),
+};
 
 const sql = postgres(env("SUPABASE_DB_URL"), {
   prepare: false,
@@ -129,7 +167,7 @@ async function telegram(
   body: Record<string, unknown>,
 ): Promise<void> {
   const response = await fetch(
-    `https://api.telegram.org/bot${BOT_TOKEN}/${method}`,
+    `https://api.telegram.org/bot${studio().botToken}/${method}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -143,7 +181,7 @@ async function telegram(
 
 function say(text: string, buttons?: Button[][]): Promise<void> {
   return telegram("sendMessage", {
-    chat_id: OWNER_CHAT_ID,
+    chat_id: studio().chatId,
     text,
     disable_web_page_preview: true,
     ...(buttons ? { reply_markup: { inline_keyboard: buttons } } : {}),
@@ -161,20 +199,20 @@ function rows(buttons: Button[], perRow: number): Button[][] {
 
 async function loadDraft(): Promise<Draft | null> {
   const found =
-    await sql`select draft from public.bot_drafts where chat_id = ${OWNER_CHAT_ID}`;
+    await sql`select draft from public.bot_drafts where chat_id = ${studio().chatId}`;
   return (found[0]?.draft as Draft | undefined) ?? null;
 }
 
 async function saveDraft(draft: Draft): Promise<void> {
   await sql`
-    insert into public.bot_drafts (chat_id, draft, updated_at) values (${OWNER_CHAT_ID}, ${sql.json(
+    insert into public.bot_drafts (chat_id, draft, updated_at) values (${studio().chatId}, ${sql.json(
       draft as postgres.JSONValue,
     )}, now())
     on conflict (chat_id) do update set draft = excluded.draft, updated_at = now()`;
 }
 
 async function clearDraft(): Promise<void> {
-  await sql`delete from public.bot_drafts where chat_id = ${OWNER_CHAT_ID}`;
+  await sql`delete from public.bot_drafts where chat_id = ${studio().chatId}`;
 }
 
 // ---------- Understanding the owner's note ----------
@@ -197,7 +235,7 @@ async function askModel(
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${GROQ_KEY}`,
+            Authorization: `Bearer ${studio().groqKey}`,
             "Content-Type": "application/json",
           },
           signal: AbortSignal.timeout(20_000),
@@ -226,7 +264,7 @@ async function askModel(
 
 /** Reads settings out of a note like "2 recaps, 15 minutes, use Ryan at 1.5x". Anything unclear is left out. */
 async function readNote(text: string): Promise<Partial<Draft>> {
-  if (!GROQ_KEY || text.trim().length < 3) return {};
+  if (!studio().groqKey || text.trim().length < 3) return {};
   try {
     const content = await askModel(
       [
@@ -444,7 +482,11 @@ interface StorageAuth {
 }
 
 async function storageAuth(): Promise<StorageAuth> {
-  const basic = btoa(`${env("B2_KEY_ID")}:${env("B2_APP_KEY")}`);
+  return await storageAuthWith(studio());
+}
+
+async function storageAuthWith(keys: Pick<Studio, "b2KeyId" | "b2AppKey">): Promise<StorageAuth> {
+  const basic = btoa(`${keys.b2KeyId}:${keys.b2AppKey}`);
   const response = await fetch(
     "https://api.backblazeb2.com/b2api/v3/b2_authorize_account",
     {
@@ -458,9 +500,9 @@ async function storageAuth(): Promise<StorageAuth> {
 }
 
 /** Reads a small JSON file from the private bucket, or null when it isn't there. */
-async function readJson<T>(auth: StorageAuth, name: string): Promise<T | null> {
+async function readJson<T>(auth: StorageAuth, name: string, bucket = studio().b2Bucket): Promise<T | null> {
   const path = name.split("/").map(encodeURIComponent).join("/");
-  const url = `${auth.apiInfo.storageApi.downloadUrl}/file/${encodeURIComponent(env("B2_BUCKET_NAME"))}/${path}`;
+  const url = `${auth.apiInfo.storageApi.downloadUrl}/file/${encodeURIComponent(bucket)}/${path}`;
   const response = await fetch(url, {
     headers: { Authorization: auth.authorizationToken },
     signal: AbortSignal.timeout(15_000),
@@ -482,7 +524,7 @@ async function storeJson(files: Record<string, unknown>): Promise<void> {
       headers,
       body: JSON.stringify({
         accountId: auth.accountId,
-        bucketName: env("B2_BUCKET_NAME"),
+        bucketName: studio().b2Bucket,
       }),
     })
   ).json();
@@ -517,11 +559,11 @@ async function dispatch(
   inputs: Record<string, string>,
 ): Promise<void> {
   const response = await fetch(
-    `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${workflow}/dispatches`,
+    `https://api.github.com/repos/${studio().githubRepo}/actions/workflows/${workflow}/dispatches`,
     {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${GITHUB_TOKEN}`,
+        Authorization: `Bearer ${studio().githubToken}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "recapsom-bot",
@@ -575,11 +617,14 @@ async function startJob(draft: Draft): Promise<void> {
     minutes: String(draft.minutes),
   });
   // So the job also shows in the app, under the account linked to this chat.
-  await sql`
-    insert into public.jobs (user_id, id, title, recaps)
-    select user_id, ${id}, ${draft.title}, ${draft.recaps} from public.studios where telegram_chat_id = ${OWNER_CHAT_ID}
-    on conflict do nothing`;
-  await sql`insert into public.bot_jobs (chat_id, job_id, title) values (${OWNER_CHAT_ID}, ${id}, ${draft.title})`;
+  const userId = await accountOf();
+  if (userId) {
+    await sql`
+      insert into public.jobs (user_id, id, title, recaps)
+      values (${userId}, ${id}, ${draft.title}, ${draft.recaps})
+      on conflict do nothing`;
+  }
+  await sql`insert into public.bot_jobs (chat_id, job_id, title) values (${studio().chatId}, ${id}, ${draft.title})`;
   await clearDraft();
   await say(
     `Started ✅ ${draft.title}\nProgress and the finished videos will arrive here. Ask “is it done?” any time.`,
@@ -587,6 +632,32 @@ async function startJob(draft: Draft): Promise<void> {
 }
 
 // ---------- Answers ----------
+
+/** The Recapsom account this bot belongs to, so its chat and its app show the same recaps. */
+async function accountOf(): Promise<string | null> {
+  const own = studio();
+  if (own.userId) return own.userId;
+  // The owner's account is the one that proved itself with a code sent to the owner's own chat.
+  const [row] = await sql<{ user_id: string }[]>`
+    select user_id from public.app_owners order by created_at limit 1`;
+  own.userId = row?.user_id ?? null;
+  return own.userId;
+}
+
+/** The newest recaps, whether started here or in the app. */
+async function recentJobs(limit: number): Promise<{ job_id: string; title: string; created_at: Date }[]> {
+  const userId = await accountOf();
+  return await sql<{ job_id: string; title: string; created_at: Date }[]>`
+    select job_id, title, created_at from (
+      select distinct on (job_id) job_id, title, created_at from (
+        select id as job_id, title, created_at from public.jobs where user_id = ${userId}
+        union all
+        select job_id, title, created_at from public.bot_jobs where chat_id = ${studio().chatId}
+      ) as both_lists
+      order by job_id, created_at desc
+    ) as all_jobs
+    order by created_at desc limit ${limit}`;
+}
 
 interface JobStatus {
   stage: string;
@@ -680,9 +751,7 @@ function describe(
 
 /** One line per recent job, read live from storage. */
 async function jobLines(): Promise<string[]> {
-  const rows = await sql`
-    select job_id, title, created_at from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  const rows = await recentJobs(10);
   // A newer run of the same movie replaces older ones, so only the latest run per movie is shown.
   const seen = new Set<string>();
   const jobs = rows
@@ -722,9 +791,7 @@ async function revoiceLatest(voice: string | undefined): Promise<string> {
   if (!voice || !(voice in VOICES) || voice === "mix") {
     return "Which voice should I change it to? Send /voices to hear them, then tell me the name.";
   }
-  const rows = await sql`
-    select job_id, title from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  const rows = await recentJobs(10);
   const auth = await storageAuth();
   for (const job of rows) {
     const status = await readJson<JobStatus>(
@@ -755,7 +822,7 @@ async function revoiceLatest(voice: string | undefined): Promise<string> {
     });
     return `Making ${job.title} again in ${VOICES[voice]?.label}'s voice, with the same scripts. It takes about 1.5 to 2 hours; the new videos arrive here.`;
   }
-  return "I couldn't find a finished recap to change. Voice changes work on recaps started from this chat.";
+  return "I couldn't find a finished recap to change yet.";
 }
 
 const normal = (text: string) =>
@@ -766,9 +833,7 @@ const normal = (text: string) =>
 
 /** Posting help for a finished recap: sends the saved kit, or has the studio write one (recaps made before kits). */
 async function postingKit(title: string | undefined): Promise<string> {
-  const rows = await sql`
-    select job_id, title from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 20`;
+  const rows = await recentJobs(20);
   const auth = await storageAuth();
   const wanted = title ? normal(title) : "";
   let latest: { job: string; number: number; title: string } | null = null;
@@ -831,9 +896,7 @@ async function postingKit(title: string | undefined): Promise<string> {
 }
 
 async function resumeLatest(): Promise<string> {
-  const rows = await sql`
-    select job_id, title from public.bot_jobs
-    where chat_id = ${OWNER_CHAT_ID} order by created_at desc limit 10`;
+  const rows = await recentJobs(10);
   const seen = new Set<string>();
   const jobs = rows.filter((row) => {
     const key = String(row.title).trim().toLowerCase();
@@ -1009,7 +1072,7 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
   const results = await readJson<{
     updated: string;
     lists: Record<string, Record<string, TrendingMovie[]>>;
-  }>(await storageAuth(), "trending/results.json").catch(() => null);
+  }>(await storageAuthWith(OWNER_STUDIO), "trending/results.json", OWNER_STUDIO.b2Bucket).catch(() => null);
   const movies = (results?.lists?.[span]?.[region] ?? []).filter((m) =>
     YOUTUBE_WATCH.test(m.url ?? ""),
   );
@@ -1028,7 +1091,7 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
     callback_data: `trend:${s}:${r}`,
   });
   await telegram("sendMessage", {
-    chat_id: OWNER_CHAT_ID,
+    chat_id: studio().chatId,
     text: `🔥 Trending now in ${REGION_NAMES[region]}, last ${days} days\n\n${lines.join("\n\n")}\n\nTap a link to check its views on YouTube. To recap one, send me the movie file with its title.`,
     parse_mode: "HTML",
     disable_web_page_preview: true,
@@ -1057,9 +1120,31 @@ async function freeUpStorage(): Promise<string> {
   return "Clearing finished videos from storage now (your copies here in Telegram stay). I'll report when it's done, in a few minutes.";
 }
 
+/** How many recaps the studio is making right now and how many wait their turn, from GitHub itself. */
+async function queueLine(): Promise<string> {
+  const count = async (state: "in_progress" | "queued"): Promise<number> => {
+    const response = await fetch(
+      `https://api.github.com/repos/${studio().githubRepo}/actions/workflows/recap.yml/runs?status=${state}&per_page=1`,
+      {
+        headers: {
+          Authorization: `Bearer ${studio().githubToken}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "recapsom-bot",
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    return ((await response.json()) as { total_count?: number }).total_count ?? 0;
+  };
+  const [running, waiting] = await Promise.all([count("in_progress"), count("queued")]);
+  return `⚙️ Making now: ${running} · Waiting in line: ${waiting} (one runs at a time).`;
+}
+
 async function sendStatus(): Promise<void> {
   const lines = await jobLines();
   const space = [
+    await queueLine().catch(() => ""),
     await storageLine().catch(() => ""),
     await creditsLine().catch(() => ""),
   ]
@@ -1078,7 +1163,7 @@ async function sendStatus(): Promise<void> {
 }
 
 const SAMPLE_BASE = () =>
-  `https://raw.githubusercontent.com/${GITHUB_REPO}/main/frontend/assets/voices/at-speed`;
+  `https://raw.githubusercontent.com/${OWNER_REPO}/main/frontend/assets/voices/at-speed`;
 
 /**
  * Plays each voice reading the same line at its starting speed, exactly as a recap sounds. When a recap is
@@ -1098,7 +1183,7 @@ async function sendVoiceSamples(
     if (id === "mix") continue;
     const name = voice.label.replace("🇳🇬 ", "");
     await telegram("sendAudio", {
-      chat_id: OWNER_CHAT_ID,
+      chat_id: studio().chatId,
       audio: `${SAMPLE_BASE()}/${id}.mp3`,
       title: name,
       performer: voice.label.startsWith("🇳🇬")
@@ -1135,7 +1220,7 @@ type Turn = { role: "user" | "assistant"; content: string };
 
 async function loadHistory(): Promise<Turn[]> {
   const found =
-    await sql`select messages from public.bot_history where chat_id = ${OWNER_CHAT_ID}`;
+    await sql`select messages from public.bot_history where chat_id = ${studio().chatId}`;
   return (found[0]?.messages as Turn[] | undefined) ?? [];
 }
 
@@ -1146,7 +1231,7 @@ async function remember(turns: Turn[]): Promise<void> {
   }));
   await sql`
     insert into public.bot_history (chat_id, messages, updated_at)
-    values (${OWNER_CHAT_ID}, ${sql.json(history as unknown as postgres.JSONValue)}, now())
+    values (${studio().chatId}, ${sql.json(history as unknown as postgres.JSONValue)}, now())
     on conflict (chat_id) do update set messages = excluded.messages, updated_at = now()`;
 }
 
@@ -1173,10 +1258,10 @@ interface Plan {
   settings: Partial<Draft> & { noteAdd?: string; recapTitle?: string };
 }
 
-const BRAIN = `You are the Recapsom assistant inside the owner's Telegram chat. Recapsom is his personal studio that \
+const BRAIN = `You are the Recapsom assistant inside the user's own Telegram chat. Recapsom is their personal studio that \
 turns a movie into lesson-driven recap videos and posts nothing by itself.
 
-What Recapsom does: the owner sends a movie file (up to 2 GB) or a link, or "public domain: <name>" for a free \
+What Recapsom does: the user sends a movie file (up to 2 GB) or a link, or "public domain: <name>" for a free \
 public-domain film. A cloud job then watches the whole movie (about 20 to 40 minutes), finds deep life lessons, \
 and makes each recap (about 30 to 60 minutes each): a full wide video for YouTube and Facebook, the same in \
 tall format for TikTok and Instagram, and a complete 3-minute tall version. Narration follows the story in film \
@@ -1231,15 +1316,17 @@ for the writing, never questions), "recapTitle"?: str}}.`;
 
 /** Lets the assistant read the message with the live state, and pick a reply and an action. */
 async function think(text: string, draft: Draft): Promise<Plan | null> {
-  if (!GROQ_KEY) return null;
+  if (!studio().groqKey) return null;
   const lines = await jobLines().catch(() => []);
   const space = await storageLine().catch(() => "Storage use unknown.");
   const credits = await creditsLine().catch(() => "Credits not measured yet.");
+  const queue = await queueLine().catch(() => "Queue unknown.");
   const state = [
     `Now: ${new Date().toUTCString()}`,
+    `Queue (give exactly this when asked what is running or waiting): ${queue}`,
     space,
     `Credits (how many more recaps fit today; give exactly this when asked how many he can make): ${credits}`,
-    `Recaps started from this chat:\n${lines.length ? lines.join("\n") : "none yet"}`,
+    `Latest recaps (from this chat or the app):\n${lines.length ? lines.join("\n") : "none yet"}`,
     `Setup being prepared: ${draft.source ? summary(draft) : "none"}`,
     draft.source
       ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}`
@@ -1354,7 +1441,7 @@ const HELP = [
   "I'll ask with buttons for anything you leave out, then start it.",
   "",
   "For a free public-domain film, send: public domain: Night of the Living Dead",
-  "/status – how your recaps are doing · /resume – continue one that stopped",
+  "/status – how your recaps are doing, what's making now and what's in line · /resume – continue one that stopped",
   "/trending – movies gaining the most views now · /voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
   "/suggest – movie ideas · /cancel – drop the current setup",
 ].join("\n");
@@ -1555,24 +1642,73 @@ async function onButton(query: ButtonPress): Promise<void> {
 
 // ---------- Entry ----------
 
-function sameSecret(given: string): boolean {
-  if (!WEBHOOK_SECRET || given.length !== WEBHOOK_SECRET.length) return false;
+function sameText(a: string, b: string): boolean {
+  if (!a || a.length !== b.length) return false;
   let diff = 0;
-  for (let i = 0; i < given.length; i++)
-    diff |= given.charCodeAt(i) ^ WEBHOOK_SECRET.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
 
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The key that seals linked studios' keys at rest. Derived from this project's own database secret, so
+ * it never leaves the server and needs no extra setting. The studio function derives the same key.
+ */
+async function sealingKey(): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env("SUPABASE_DB_URL")),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  return await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: new TextEncoder().encode("recapsom-bot-studios"),
+      info: new TextEncoder().encode("studio keys v1"),
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"],
+  );
+}
+
+/** The linked studio whose bot was given this secret, with its keys opened, or null. */
+async function linkedStudio(secret: string): Promise<Studio | null> {
+  if (!/^[0-9a-f]{64}$/.test(secret)) return null;
+  const [row] = await sql<{ user_id: string; chat_id: string; sealed: string }[]>`
+    select user_id, chat_id, sealed from public.bot_studios where secret_hash = ${await sha256(secret)}`;
+  if (!row) return null;
+  const bytes = Uint8Array.from(atob(row.sealed), (c) => c.charCodeAt(0));
+  const opened = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: bytes.slice(0, 12) },
+    await sealingKey(),
+    bytes.slice(12),
+  );
+  const keys = JSON.parse(new TextDecoder().decode(opened)) as Omit<Studio, "isOwner" | "userId" | "chatId">;
+  return { ...keys, isOwner: false, userId: row.user_id, chatId: row.chat_id };
+}
+
 Deno.serve(async (request) => {
-  if (request.method !== "POST")
-    return new Response("Not found", { status: 404 });
-  if (
-    !sameSecret(request.headers.get("x-telegram-bot-api-secret-token") ?? "")
-  ) {
-    return new Response("Forbidden", { status: 403 });
-  }
+  if (request.method !== "POST") return new Response("Not found", { status: 404 });
   if (Number(request.headers.get("content-length") ?? 0) > 1_000_000)
     return new Response("Too large", { status: 413 });
+  const secret = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
+  let owner: Studio | null = null;
+  try {
+    owner = sameText(secret, OWNER_WEBHOOK_SECRET) ? OWNER_STUDIO : await linkedStudio(secret);
+  } catch (error) {
+    console.log(`studio lookup failed: ${error instanceof Error ? error.name : "unknown"}`);
+    return new Response("ok");
+  }
+  if (!owner) return new Response("Forbidden", { status: 403 });
   try {
     const update = (await request.json()) as {
       message?: Message;
@@ -1581,15 +1717,16 @@ Deno.serve(async (request) => {
     const message = update.message;
     const query = update.callback_query;
     const chat = message?.chat ?? query?.message?.chat;
-    // Only the owner's private chat is ever answered; everyone else is ignored without a reply.
-    if (chat && String(chat.id) === OWNER_CHAT_ID && chat.type === "private") {
-      if (query) await onButton(query);
-      else if (message) await onMessage(message);
+    // Only the linked private chat of this bot is ever answered; everyone else is ignored without a reply.
+    if (chat && String(chat.id) === owner.chatId && chat.type === "private") {
+      handling = owner;
+      await current.run(owner, async () => {
+        if (query) await onButton(query);
+        else if (message) await onMessage(message);
+      });
     }
   } catch (error) {
-    console.log(
-      `update failed: ${error instanceof Error ? error.message : "unknown"}`,
-    );
+    console.log(`update failed: ${error instanceof Error ? error.message : "unknown"}`);
   }
   // Always 200, so Telegram never retries an update over and over.
   return new Response("ok");

@@ -86,6 +86,9 @@ async function main(): Promise<void> {
   // Studios post problem reports here with their own token, so it takes no sign-in.
   await deploy(ref, "report");
   console.log("Problem reports deployed.");
+  // Links each user's own bot and studio, so everyone's Telegram works like the owner's.
+  await deploy(ref, "studio");
+  console.log("Studio linking deployed.");
 
   await setSecrets(ref, {
     BOT_TOKEN: botToken,
