@@ -81,7 +81,15 @@
           "faceIDPermission": "Recapsom uses Face ID to unlock your studio."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Recapsom saves your finished recaps to your Photos.",
+          "savePhotosPermission": "Recapsom saves your finished recaps to your Photos.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

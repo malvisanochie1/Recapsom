@@ -4,7 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { Ban, Check, Copy, Crosshair, Download, Link2Off, Play, Send, Square, Trash2 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
 import { Screen } from '@/components/layout/Screen';
@@ -17,6 +17,7 @@ import { deleteJob } from '@/features/account/account.api';
 import { latestRecapRun } from '@/features/github/github.api';
 import { isAiAllowanceStop, nextAiRefill } from '@/features/jobs/ai-refill';
 import { downloadName, storageName, VIDEO_LABELS, videosOf, type VideoKind } from '@/features/jobs/downloads';
+import { saveVideo, SaveVideoError } from '@/features/jobs/save-video';
 import { explainStop } from '@/features/jobs/stop-reason';
 import { blockMovie } from '@/features/jobs/blocklist';
 import { resumeJob, stopJob, storage } from '@/features/jobs/jobs.api';
@@ -72,6 +73,10 @@ function Progress({ stage }: { stage: Stage }) {
   );
 }
 
+// iPhone's browsers always ask before a download; the note says where the video goes.
+const IS_IPHONE_WEB =
+  Platform.OS === 'web' && typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
 /** Saves each finished video straight to the device, named by its YouTube title. */
 function Downloads({
   result,
@@ -85,20 +90,32 @@ function Downloads({
   recaps: number;
 }) {
   const [busy, setBusy] = useState<VideoKind | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [note, setNote] = useState<{ text: string; isError: boolean } | null>(null);
 
   const download = async (kind: VideoKind) => {
     setBusy(kind);
-    setError(null);
+    setProgress(0);
+    setNote(null);
     try {
       const url = await downloadUrl(
         await storage(),
         storageName(jobId, result.number, kind),
         downloadName(result, movieTitle, recaps, kind),
       );
-      await Linking.openURL(url);
-    } catch {
-      setError('The download couldn’t start just now. Try again in a minute.');
+      const outcome = await saveVideo(url, downloadName(result, movieTitle, recaps, kind), setProgress);
+      setNote(
+        outcome === 'saved'
+          ? { text: `Saved: ${VIDEO_LABELS[kind]} is in the Recapsom folder (and the Recapsom album in your gallery).`, isError: false }
+          : IS_IPHONE_WEB
+            ? { text: 'Tap “Download” on iPhone’s question. It saves to Files → Downloads.', isError: false }
+            : null,
+      );
+    } catch (error) {
+      setNote({
+        text: error instanceof SaveVideoError ? error.message : 'The download couldn’t finish just now. Try again in a minute.',
+        isError: true,
+      });
     } finally {
       setBusy(null);
     }
@@ -111,17 +128,17 @@ function Downloads({
         {videosOf(result).map((kind) => (
           <Button
             key={kind}
-            label={VIDEO_LABELS[kind]}
+            label={busy === kind && progress > 0 ? `${Math.round(progress * 100)}%` : VIDEO_LABELS[kind]}
             variant="secondary"
             icon={Download}
             className="min-w-[30%] flex-1"
-            loading={busy === kind}
-            disabled={busy !== null && busy !== kind}
+            loading={busy === kind && progress === 0}
+            disabled={busy !== null}
             onPress={() => void download(kind)}
           />
         ))}
       </View>
-      {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+      {note ? <Text className={`text-sm ${note.isError ? 'text-danger' : 'text-muted'}`}>{note.text}</Text> : null}
     </View>
   );
 }
