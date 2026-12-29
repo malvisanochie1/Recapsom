@@ -3,9 +3,11 @@ import { fetchStatus, resumeJob, revoiceJob } from '@/features/jobs/jobs.api';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import { STAGE_LABELS, type JobStatus } from '@/features/jobs/jobs.types';
 import { LANGUAGES, VOICES, voicesFor, type Language, type Voice } from '@/features/jobs/narration';
-import { explainStop } from '@/features/jobs/stop-reason';
-import { parseRepo } from '@/features/setup/checks';
+import { explainRun, explainStop } from '@/features/jobs/stop-reason';
+import { afterResend } from '@/features/jobs/use-job-status';
 import { loadValues } from '@/features/setup/keys.store';
+import { missingFor } from '@/features/setup/needs';
+import { myStudio } from '@/features/setup/studio';
 import { fetchTrending, type Region } from '@/features/trending/trending.api';
 import { fetchCredits } from '@/features/usage/credits.api';
 import { errorMessage } from '@/lib/http';
@@ -40,20 +42,15 @@ interface Recent {
  * nothing behind. For those, GitHub is asked directly, the same way the recap page does.
  */
 async function githubState(id: string, createdAt: number): Promise<string | undefined> {
-  const values = await loadValues();
-  const repo = parseRepo(values.githubRepo ?? '');
-  if (!repo || !values.githubToken) return undefined;
-  const run = await latestRecapRun(values.githubToken, repo, createdAt, id);
+  const { token, repo } = await myStudio();
+  const run = await latestRecapRun(token, repo, id);
   if (run === null) {
-    return Date.now() - createdAt > NO_RUN_GRACE_MS
-      ? 'It didn’t start. Open it and tap Start again.'
-      : undefined;
+    return Date.now() - createdAt > NO_RUN_GRACE_MS ? 'It didn’t start. Open it and tap Resume.' : undefined;
   }
   if (run.status === 'completed' && run.conclusion !== 'success')
-    return `Stopped. ${explainStop(run.reason ?? '')}`;
-  if (run.status === 'queued') return 'In line, starting soon';
+    return `Stopped. ${explainRun(run.reason ?? '').text}`;
   if (run.status === 'in_progress') return 'Starting';
-  return undefined;
+  return run.status === 'completed' ? undefined : 'In line, starting soon';
 }
 
 let recent: { at: number; jobs: Promise<Recent[]> } | null = null;
@@ -67,13 +64,9 @@ function recentJobs(): Promise<Recent[]> {
       let status: JobStatus | null = null;
       let problem: string | undefined;
       try {
-        const read = await withTimeout<JobStatus | null | undefined>(
-          fetchStatus(job.id),
-          READ_LIMIT_MS,
-          undefined,
-        );
+        const read = await withTimeout(fetchStatus(job.id), READ_LIMIT_MS, undefined);
         if (read === undefined) problem = 'storage took too long to answer';
-        status = read ?? null;
+        status = read?.status ? afterResend(read.status, job) : null;
       } catch (error) {
         problem = errorMessage(error);
       }
@@ -92,6 +85,9 @@ function recentJobs(): Promise<Recent[]> {
 
 function describe(job: Recent): string {
   if (job.github) return `${job.title}: ${job.github}`;
+  if (job.status?.stage === 'failed') {
+    return `${job.title}: Stopped. ${explainStop(job.status.reason, job.status.fix).text}`;
+  }
   const stage = job.status?.stage;
   if (!stage)
     return `${job.title}: ${job.problem ? 'couldn’t check right now, try again in a minute' : 'no news yet'}`;
@@ -100,20 +96,19 @@ function describe(job: Recent): string {
   return `${job.title}: ${STAGE_LABELS[stage]}${part}`;
 }
 
-/** What the assistant knows before it answers: the latest recaps and today's room, in a few lines. */
 /** "Making now: 1 · Waiting in line: 0", read from the studio itself, or '' when it can't be read. */
 async function queueLine(): Promise<string> {
-  const values = await loadValues();
-  const repo = parseRepo(values.githubRepo ?? '');
-  if (!repo || !values.githubToken) return '';
-  const queue = await withTimeout(recapQueue(values.githubToken, repo), READ_LIMIT_MS, null).catch(
-    () => null,
-  );
+  const queue = await withTimeout(
+    myStudio().then(({ token, repo }) => recapQueue(token, repo)),
+    READ_LIMIT_MS,
+    null,
+  ).catch(() => null);
   return queue
     ? `Making now: ${queue.running} · Waiting in line: ${queue.waiting} (one runs at a time).`
     : '';
 }
 
+/** What the assistant knows before it answers: the latest recaps and today's room, in a few lines. */
 export async function liveState(): Promise<string> {
   const [jobs, credits, values, queue] = await Promise.all([
     recentJobs().catch(() => [] as Recent[]),
@@ -126,9 +121,17 @@ export async function liveState(): Promise<string> {
     queue || 'Queue unknown.',
     credits
       ? `Today: ${credits.made} made, ${credits.left} more fit (${Math.round(credits.usedShare * 100)}% used).`
-      : 'Credits unknown.',
+      : 'How many recaps fit in a day: not measured yet, it is after the first recap.',
     `Telegram: ${values.telegramToken && values.telegramChatId ? 'connected' : 'not connected (optional)'}.`,
   ].join('\n');
+}
+
+/** Movies go a week after their recap, so making anything from one again starts with sending it. */
+function sendMovieAgain(job: Recent): Reply {
+  return {
+    text: `${job.title}’s movie was deleted a week after its recap was finished. Send it again and the rest is kept: nothing is written or watched twice.`,
+    buttons: [{ label: 'Send the movie', route: '/new', params: { again: job.id } }],
+  };
 }
 
 const isLanguage = (value?: string): value is Language => LANGUAGES.some((l) => l.value === value);
@@ -137,6 +140,15 @@ const isLanguage = (value?: string): value is Language => LANGUAGES.some((l) => 
 export async function act(plan: Plan): Promise<Reply> {
   const { reply, settings } = plan;
   try {
+    if (plan.action === 'resume' || plan.action === 'revoice') {
+      const missing = await missingFor('recap');
+      if (missing.length) {
+        return {
+          text: 'Your studio needs its keys first. Each one is free and takes a minute or two.',
+          buttons: [{ label: 'Add my keys', route: '/setup', params: { for: 'recap' } }],
+        };
+      }
+    }
     switch (plan.action) {
       case 'new_recap': {
         const params: Record<string, string> = {};
@@ -161,6 +173,11 @@ export async function act(plan: Plan): Promise<Reply> {
       }
       case 'credits': {
         const credits = await fetchCredits();
+        if (!credits) {
+          return {
+            text: 'I can’t say yet. After your first recap I know exactly how many more fit in a day.',
+          };
+        }
         const reset = credits.resetsAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
         return {
           text:
@@ -208,7 +225,14 @@ export async function act(plan: Plan): Promise<Reply> {
             job.github?.startsWith('It didn’t start'),
         );
         if (!stopped) return { text: 'Nothing has stopped. All your recent recaps are fine.' };
+        if (stopped.status?.movieDeleted) return sendMovieAgain(stopped);
         await resumeJob(stopped.id);
+        useJobsStore.getState().note(stopped.id, {
+          ended: undefined,
+          resentOver: stopped.status?.updated,
+          resentAt: Date.now(),
+        });
+        recent = null;
         return {
           text: `Continuing ${stopped.title}. Finished parts are kept.`,
           buttons: [{ label: 'Watch progress', route: `/job/${stopped.id}` }],
@@ -224,6 +248,7 @@ export async function act(plan: Plan): Promise<Reply> {
             buttons: [{ label: 'Play the voices', say: 'Play the voices' }],
           };
         }
+        if (done.status?.movieDeleted) return sendMovieAgain(done);
         const id = await revoiceJob(done.id, voice.value as Voice);
         useJobsStore.getState().add({
           id,
@@ -246,7 +271,10 @@ export async function act(plan: Plan): Promise<Reply> {
         };
       }
       case 'telegram':
-        return { text: reply, buttons: [{ label: 'Open Settings', route: '/settings' }] };
+        return {
+          text: reply,
+          buttons: [{ label: 'Open Telegram', route: '/setup', params: { step: 'telegram' } }],
+        };
       case 'keys':
         return { text: reply, buttons: [{ label: 'Open keys', route: '/setup' }] };
       default:

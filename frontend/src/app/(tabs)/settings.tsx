@@ -1,7 +1,10 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Fingerprint, KeyRound, LogOut } from 'lucide-react-native';
+import AlertTriangle from 'lucide-react-native/icons/triangle-exclamation-point';
+import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern';
+import KeyRound from 'lucide-react-native/icons/key-round';
+import LogOut from 'lucide-react-native/icons/log-out';
 import { useEffect, useState } from 'react';
 import { Platform, Switch, View } from 'react-native';
 
@@ -14,6 +17,7 @@ import { currentEmail, logOut } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
 import { isOwner } from '@/features/reports/reports.api';
 import { useLockStore } from '@/features/security/lock.store';
+import { useSetupStore } from '@/features/setup/keys.store';
 import { StorageCard } from '@/features/storage/components/StorageCard';
 import { TelegramCard } from '@/features/telegram/components/TelegramCard';
 import { palette } from '@/theme';
@@ -21,6 +25,8 @@ import { palette } from '@/theme';
 export default function Settings() {
   const isFingerprintOn = useLockStore((s) => s.isFingerprintOn);
   const setFingerprint = useLockStore((s) => s.setFingerprint);
+  const hasStorage = useSetupStore((s) => s.verified.backblaze);
+  const [isSigningOut, setSigningOut] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isConfirmingSignOut, setConfirmingSignOut] = useState(false);
@@ -47,9 +53,10 @@ export default function Settings() {
   };
 
   const signOut = async () => {
+    setSigningOut(true);
     await logOut();
     setFingerprint(false);
-    router.replace(hasAccounts ? '/account' : '/setup');
+    router.replace(hasAccounts ? '/account' : '/(tabs)');
   };
 
   return (
@@ -67,14 +74,18 @@ export default function Settings() {
               <AlertTriangle size={20} color={palette.gold} />
               <Text variant="title">Studio problems</Text>
             </View>
-            <Text variant="muted">Why other people’s studios stopped: who, when, the reason and the last lines.</Text>
+            <Text variant="muted">
+              Why other people’s studios stopped: who, when, the reason and the last lines.
+            </Text>
             <Button label="Open" variant="secondary" onPress={() => router.push('/owner')} />
           </Card>
         </Appear>
       ) : null}
-      <Appear step={1}>
-        <StorageCard />
-      </Appear>
+      {hasStorage ? (
+        <Appear step={1}>
+          <StorageCard />
+        </Appear>
+      ) : null}
 
       <Appear step={1}>
         <TelegramCard />
@@ -87,7 +98,7 @@ export default function Settings() {
             <Text variant="title">Keys</Text>
           </View>
           <Text variant="muted">
-            Check or replace your GitHub, Groq, Gemini, Backblaze and Telegram keys.
+            Add, check or replace your GitHub, Groq, Gemini, Backblaze and Telegram keys.
           </Text>
           <Button label="Manage keys" variant="secondary" onPress={() => router.push('/setup')} />
         </Card>
@@ -120,7 +131,7 @@ export default function Settings() {
           </View>
           <Text variant="muted">
             {hasAccounts
-              ? `Signed in as ${email ?? 'your account'}. Signing out clears this device; your keys and recaps stay in your account.`
+              ? `Signed in as ${email ?? 'your account'}. Signing out removes your keys from this device and the copy your Telegram bot uses, so the bot stops answering until you log in again. Your keys and recaps stay in your account.`
               : 'Removes every key and your recent list from this device. Your videos stay in storage.'}
           </Text>
           {isConfirmingSignOut ? (
@@ -131,7 +142,13 @@ export default function Settings() {
                 className="flex-1"
                 onPress={() => setConfirmingSignOut(false)}
               />
-              <Button label="Sign out" variant="danger" className="flex-1" onPress={() => void signOut()} />
+              <Button
+                label="Sign out"
+                variant="danger"
+                className="flex-1"
+                loading={isSigningOut}
+                onPress={() => void signOut()}
+              />
             </View>
           ) : (
             <Button label="Sign out" variant="danger" onPress={() => setConfirmingSignOut(true)} />

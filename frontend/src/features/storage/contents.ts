@@ -91,7 +91,8 @@ async function readRecap(link: StoredFile, inside: StoredFile[], read: ReadNote)
   return {
     title: String(note.title || 'Untitled recap'),
     bytes: inside.reduce((sum, file) => sum + file.size, 0),
-    made: link.at,
+    // The note is written again later, so the file's own date is only for the oldest recaps.
+    made: Number(note.created) || link.at,
     // Recaps made before this was recorded count as "only here": nothing proves they were received.
     inTelegram: note.inTelegram === true,
     isMovie: false,
@@ -101,7 +102,7 @@ async function readRecap(link: StoredFile, inside: StoredFile[], read: ReadNote)
 async function readJob(file: StoredFile, byName: Map<string, StoredFile>, read: ReadNote, now: number) {
   const statusFile = byName.get(file.name.replace('job.json', 'status.json'));
   const [job, status] = await Promise.all([read(file.name), statusFile ? read(statusFile.name) : null]);
-  const lastActive = (statusFile ?? file).at;
+  const lastActive = Number(status?.updated) || (statusFile ?? file).at;
   const stage = String(status?.stage ?? '');
   const idle = now - lastActive;
   return {

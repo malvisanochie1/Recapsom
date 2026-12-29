@@ -1,5 +1,5 @@
 import { loadValues } from '@/features/setup/keys.store';
-import { requestJson } from '@/lib/http';
+import { requestJson, ServiceError } from '@/lib/http';
 
 import type { ChatMessage } from './assistant.store';
 
@@ -42,7 +42,9 @@ movie recap videos: it watches the movie once, writes lesson-driven recaps (a ho
 then the lesson), voices them, cuts matching footage with camera moves, erases burned-in logos, adds animated
 captions, and makes three videos per recap (full wide for YouTube/Facebook, full tall and a 3-minute tall version
 for TikTok/Instagram) plus a posting kit (titles, a full description with chapters, tags, captions for each
-platform). The heavy work runs on the user's own GitHub; videos are stored privately in their Backblaze.
+platform). The heavy work runs on the user's own GitHub; videos are stored privately in their Backblaze. Finished
+videos and the movies sent are deleted 7 days after a recap is finished, so they should be downloaded before then;
+the titles, descriptions, tags and captions stay, and a recap can be made again by sending the movie again.
 
 Languages of a recap: en (English), hi (Hindi), es (Spanish), pt (Portuguese). Captions can be in a different
 language than the voice (e.g. Hindi voice with English captions). Voices: English andrew, brian, christopher, guy,
@@ -61,7 +63,8 @@ Actions you can take:
 - "resume": continue the latest recap that stopped, keeping finished parts.
 - "revoice": make the latest finished recap again in another voice (settings.voice), same scripts, no new writing.
 - "voices": play the voice samples here so he can hear them.
-- "telegram": explain and open the Telegram connection in Settings.
+- "telegram": explain and open the Telegram connection. A bot sends updates and takes orders by chat; with their own
+  free Telegram ID added too, movies can be sent to the bot and full videos arrive in the chat.
 - "keys": open the keys setup.
 - "none": just reply.
 
@@ -77,14 +80,7 @@ Reply with JSON only: {"reply": string, "action": one of the actions, "settings"
 /** Reads the message with the live state and picks a reply and an action. */
 export async function think(text: string, history: ChatMessage[], state: string): Promise<Plan> {
   const values = await loadValues();
-  const key = values.groqKey?.trim();
-  if (!key) {
-    return {
-      reply: 'I need your Groq key to understand messages. Add it in Settings, Manage keys.',
-      action: 'keys',
-      settings: {},
-    };
-  }
+  const key = values.groqKey?.trim() ?? '';
   const messages = [
     { role: 'system', content: `${BRAIN}\n\nLIVE STATE:\n${state}` },
     ...history
@@ -112,6 +108,8 @@ export async function think(text: string, history: ChatMessage[], state: string)
       return parsePlan(reply.choices[0]?.message.content ?? '');
     } catch (error) {
       last = error;
+      // Another model won't help when the key itself was refused.
+      if (error instanceof ServiceError && error.kind === 'key') break;
     }
   }
   throw last instanceof Error

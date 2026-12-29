@@ -1,4 +1,5 @@
-import { HardDrive, Trash2 } from 'lucide-react-native';
+import HardDrive from 'lucide-react-native/icons/hard-drive';
+import Trash2 from 'lucide-react-native/icons/trash';
 import { View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
@@ -38,7 +39,7 @@ export function StorageCard() {
         <Text variant="muted">
           {isNearlyFull(usage)
             ? 'Nearly full. New recaps may not fit until you delete some old ones.'
-            : 'Finished videos are kept here for the watch link and zoom edits.'}
+            : 'Finished videos and the movies you send are kept here for 7 days.'}
         </Text>
       ) : null}
       {step === 'looking' ? <Text className="text-sm">Looking at what is stored…</Text> : null}

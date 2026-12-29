@@ -78,6 +78,8 @@ describe('keys belong to the account', () => {
     await setUp(app);
     await app.account.logOut();
     expect(phone.dump()).not.toContain(KEYS.groqKey);
+    // The server's locked copy, which only the Telegram bot uses, goes as well.
+    expect(service.called).toContainEqual({ name: 'studio', body: { action: 'unlink' } });
 
     await app.account.logIn('someone-else@example.com', PASSWORD);
     expect(await app.keys.loadValues()).toMatchObject({ groqKey: '', geminiKey: '' });

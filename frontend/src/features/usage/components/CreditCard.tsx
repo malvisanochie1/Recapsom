@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Gauge } from 'lucide-react-native';
+import Gauge from 'lucide-react-native/icons/gauge';
 import { View } from 'react-native';
 
 import { Card } from '@/components/ui/Card';
@@ -16,7 +16,18 @@ function clock(date: Date): string {
 /** How much of today's free room is used, and how many more recaps fit, in one line anyone can read. */
 export function CreditCard() {
   const { data } = useQuery({ queryKey: ['credits'], queryFn: fetchCredits, staleTime: 10 * 60_000 });
-  if (!data) return null;
+  // Couldn't be read, or no storage yet: nothing is better than a made-up number.
+  if (data === undefined) return null;
+  if (data === null) {
+    return (
+      <Card className="flex-row items-center gap-3">
+        <Gauge size={20} color={palette.gold} />
+        <Text variant="muted" className="flex-1">
+          After your first recap, this shows how many more fit in a day.
+        </Text>
+      </Card>
+    );
+  }
 
   const percent = Math.round(data.usedShare * 100);
   const headline =

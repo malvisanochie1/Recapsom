@@ -1,4 +1,5 @@
-import { ArrowUp, Trash2 } from 'lucide-react-native';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import Trash2 from 'lucide-react-native/icons/trash';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,23 +18,26 @@ import { Text } from '@/components/ui/Text';
 import { STARTERS } from '@/features/assistant/actions';
 import { ChatBubble } from '@/features/assistant/components/ChatBubble';
 import { useAssistant } from '@/features/assistant/use-assistant';
+import { KeysNeeded } from '@/features/setup/components/KeysNeeded';
 import { palette } from '@/theme';
 
 /** Chat with the studio: everything the Telegram bot does, right in the app. */
 export default function Assistant() {
-  const { messages, isThinking, send, clear } = useAssistant();
+  const { messages, isThinking, missing, send, clear } = useAssistant();
   const [draft, setDraft] = useState('');
   const scroller = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 60);
     return () => clearTimeout(timer);
-  }, [messages.length, isThinking]);
+  }, [messages.length, isThinking, missing.length]);
 
   const submit = (text = draft) => {
     if (!text.trim()) return;
     setDraft('');
-    void send(text);
+    void send(text).then((isTaken) => {
+      if (!isTaken) setDraft((current) => current || text);
+    });
   };
 
   return (
@@ -83,6 +87,7 @@ export default function Assistant() {
           ) : (
             messages.map((message) => <ChatBubble key={message.id} message={message} onSay={submit} />)
           )}
+          <KeysNeeded action="assistant" missing={missing} />
           {isThinking ? (
             <View className="flex-row items-center gap-2 self-start rounded-3xl border border-line bg-surface px-4 py-3">
               <ActivityIndicator size="small" color={palette.gold} />

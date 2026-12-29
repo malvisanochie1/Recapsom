@@ -3,7 +3,7 @@ import { isTrial, trialBranch } from '@/lib/release';
 import { utf8ToText } from '@/lib/utf8';
 
 import { base64ToBytes, bytesToBase64, sealForGitHub } from './sealed-box';
-import { PREPARE_STORAGE_WORKFLOW_FILE, STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
+import { STUDIO_WORKFLOWS, SUGGEST_WORKFLOW_FILE } from './studio-workflow';
 
 const API = 'https://api.github.com';
 const SERVICE = 'GitHub';
@@ -98,39 +98,37 @@ export interface StudioRun {
   conclusion: string | null;
   createdAt: number;
   url: string;
+  /** How many recaps go before this one. */
+  ahead?: number;
   /** The step running now, while it runs. */
   step?: string;
   /** Why it stopped, when the studio said. */
   reason?: string;
 }
 
+interface ListedRun {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  created_at: string;
+  html_url: string;
+  display_title?: string;
+}
+
+async function recapRuns(token: string, repo: Repo): Promise<ListedRun[]> {
+  const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/runs?per_page=50`;
+  const reply = await requestJson<{ workflow_runs?: ListedRun[] }>(SERVICE, url, { headers: headers(token) });
+  return reply.workflow_runs ?? [];
+}
+
 /**
- * The recap run GitHub has for this job, or null when none started. Studio runs carry the job's id in
- * their name; a run without it (an older studio, the owner's own) is matched by time instead.
+ * The newest run GitHub has for this recap, or null when none started. A run carries its recap's id in its name, and
+ * only that exact name counts: the newest run of all could be somebody's other recap.
  */
-export async function latestRecapRun(
-  token: string,
-  repo: Repo,
-  since: number,
-  jobId?: string,
-): Promise<StudioRun | null> {
+export async function latestRecapRun(token: string, repo: Repo, jobId: string): Promise<StudioRun | null> {
   const base = `${API}/repos/${repo.owner}/${repo.name}`;
-  const reply = await requestJson<{
-    workflow_runs: {
-      id: number;
-      status: string;
-      conclusion: string | null;
-      created_at: string;
-      html_url: string;
-      display_title?: string;
-    }[];
-  }>(SERVICE, `${base}/actions/workflows/recap.yml/runs?per_page=20`, { headers: headers(token) });
-  const named = jobId ? reply.workflow_runs.find((r) => r.display_title?.includes(jobId)) : undefined;
-  const found =
-    named ??
-    reply.workflow_runs.find(
-      (r) => Date.parse(r.created_at) >= since - 60_000 && !r.display_title?.startsWith('Recap '),
-    );
+  const runs = await recapRuns(token, repo);
+  const found = runs.find((run) => run.display_title === `Recap ${jobId}`);
   if (!found) return null;
   const run: StudioRun = {
     id: found.id,
@@ -139,6 +137,9 @@ export async function latestRecapRun(
     createdAt: Date.parse(found.created_at),
     url: found.html_url,
   };
+  // Listed newest first, so whatever is further down was asked for earlier and goes first.
+  const earlier = runs.slice(runs.indexOf(found) + 1);
+  run.ahead = earlier.filter((other) => other.status !== 'completed').length;
   if (found.status === 'in_progress') {
     const { jobs } = await requestJson<{ jobs: { steps?: { name: string; status: string }[] }[] }>(
       SERVICE,
@@ -155,16 +156,9 @@ export async function latestRecapRun(
 
 /** How many recaps the studio is making now and how many wait their turn (one runs at a time). */
 export async function recapQueue(token: string, repo: Repo): Promise<{ running: number; waiting: number }> {
-  const count = async (state: 'in_progress' | 'queued') =>
-    (
-      await requestJson<{ total_count?: number }>(
-        SERVICE,
-        `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/runs?status=${state}&per_page=1`,
-        { headers: headers(token) },
-      )
-    ).total_count ?? 0;
-  const [running, waiting] = await Promise.all([count('in_progress'), count('queued')]);
-  return { running, waiting };
+  const open = (await recapRuns(token, repo)).filter((run) => run.status !== 'completed');
+  const running = open.filter((run) => run.status === 'in_progress').length;
+  return { running, waiting: open.length - running };
 }
 
 /** Stops a studio run at once; whatever it already finished stays saved. */
@@ -220,11 +214,9 @@ export async function installStudioWorkflow(token: string, repo: Repo): Promise<
   }
 }
 
-/** A studio file this app wrote (it runs the shared engine, or makes the storage), not one of the owner's own. */
+/** A studio file this app wrote (it runs the shared engine), not one of the owner's own. */
 function isStudioFile(content: string): boolean {
-  return (
-    content.includes('ghcr.io/malvisanochie1/recapsom-engine') || content.startsWith('name: Prepare storage')
-  );
+  return content.includes('ghcr.io/malvisanochie1/recapsom-engine');
 }
 
 /**
@@ -304,14 +296,10 @@ export function startSuggestions(token: string, repo: Repo): Promise<void> {
   return startStudioWorkflow(token, repo, SUGGEST_WORKFLOW_FILE);
 }
 
-/**
- * Starts a one-off studio workflow and waits for it to finish (a few minutes at most).
- * Missing studio files are added first. Throws when the run fails.
- */
-/** A studio job that stopped, with the reason it gave ("key-refused", "name-taken"…), if any. */
+/** A studio job that stopped, with the reason it gave, if any. */
 export class StudioStepError extends ServiceError {
   constructor(readonly reason: string) {
-    super(SERVICE, 500, 'The studio could not finish this step. Check the keys and try again.');
+    super(SERVICE, 500, 'Your studio could not finish this just now. Try again in a few minutes.');
   }
 }
 
@@ -340,6 +328,10 @@ async function stopReason(token: string, repo: Repo, runId: number): Promise<str
   return '';
 }
 
+/**
+ * Starts a one-off studio workflow and waits for it to finish (a few minutes at most).
+ * Missing studio files are added first. Throws when the run fails.
+ */
 export async function runStudioWorkflow(
   token: string,
   repo: Repo,
@@ -361,39 +353,4 @@ export async function runStudioWorkflow(
     throw new StudioStepError(await stopReason(token, repo, run.id));
   }
   throw new ServiceError(SERVICE, 504, 'GitHub is slow right now. Try again in a minute.');
-}
-
-/**
- * Brings a studio's storage job up to date (an older copy may lack the website's access rules) and runs
- * it, so the bucket opens to this website again. Only studios made by this app have that job; anything
- * else is left untouched.
- */
-export async function updateStorageWorkflow(token: string, repo: Repo): Promise<boolean> {
-  const workflow = STUDIO_WORKFLOWS.find((w) => w.path.endsWith(PREPARE_STORAGE_WORKFLOW_FILE));
-  if (!workflow) return false;
-  const url = `${API}/repos/${repo.owner}/${repo.name}/contents/${workflow.path}`;
-  const existing = await requestJson<{ sha: string; content: string }>(SERVICE, url, {
-    headers: headers(token),
-  }).catch(() => null);
-  if (!existing) return false;
-  const current = atob(existing.content.replace(/\s/g, ''));
-  if (!current.startsWith('name: Prepare storage')) return false;
-  if (current !== workflow.content) {
-    await requestJson(SERVICE, url, {
-      method: 'PUT',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        message: 'Update the Recapsom storage job',
-        content: bytesToBase64(new TextEncoder().encode(workflow.content)),
-        sha: existing.sha,
-      }),
-    });
-  }
-  return true;
-}
-
-export async function reopenStudioStorage(token: string, repo: Repo): Promise<boolean> {
-  if (!(await updateStorageWorkflow(token, repo))) return false;
-  await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
-  return true;
 }

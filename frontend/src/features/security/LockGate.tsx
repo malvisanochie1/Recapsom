@@ -1,5 +1,5 @@
 import * as LocalAuthentication from 'expo-local-authentication';
-import { Fingerprint } from 'lucide-react-native';
+import Fingerprint from 'lucide-react-native/icons/fingerprint-pattern';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 

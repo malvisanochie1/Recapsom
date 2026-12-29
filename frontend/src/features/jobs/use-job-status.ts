@@ -1,51 +1,110 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { describeError, reportProblem } from '@/features/reports/reports.api';
+import { reportError } from '@/features/reports/reports.api';
+import { loadValues } from '@/features/setup/keys.store';
 
-import { fetchStatus } from './jobs.api';
+import { fetchShortStatuses, fetchStatus, storedStatus } from './jobs.api';
+import { type JobEntry, useJobsStore } from './jobs.store';
+import { isOver, type JobStatus, type ShortStatus } from './jobs.types';
 
 /**
- * Every status check is a Backblaze read, and the free plan allows 2,500 a day for everything
- * (jobs included). So lists read each status once; only an open job screen keeps checking,
- * every few minutes, while the job can still be running and the app is in front.
+ * Progress in the account is free to read, so it is followed closely. Progress of older recaps is only in the person's
+ * storage, whose free plan allows 2,500 reads a day for everything: those are read rarely, and once they are over never
+ * again just for the list.
  */
-const WATCH_POLL_MS = 3 * 60_000;
-const LIST_STALE_MS = 10 * 60_000;
-const LONGEST_JOB_MS = 7 * 60 * 60_000;
+const LIVE_POLL_MS = 30_000;
+const STORED_POLL_MS = 3 * 60_000;
+const LIST_POLL_MS = 60_000;
+const MOST_STORED_READS = 10;
 
-/** Jobs whose status couldn't be read were already reported this session (one report each, not every retry). */
+/** Recaps whose progress couldn't be read were already reported this session (one report each, not every retry). */
 const reported = new Set<string>();
 
-async function readStatus(id: string) {
-  try {
-    return await fetchStatus(id);
-  } catch (error) {
-    if (!reported.has(id)) {
-      reported.add(id);
-      const detail = (error as { detail?: unknown }).detail;
-      reportProblem({
-        where: 'Reading a recap’s progress',
-        reason: describeError(error),
-        detail: typeof detail === 'string' ? detail : undefined,
-        job: id,
-      });
-    }
-    throw error;
-  }
+function reportOnce(id: string, error: unknown): void {
+  if (reported.has(id)) return;
+  reported.add(id);
+  reportError('Reading a recap’s progress', error, { job: id });
 }
 
-export function useJobStatus(id: string, createdAt: number | undefined, { watch }: { watch: boolean }) {
+/** Sent again, but the studio hasn't said anything new yet: it is waiting, whatever its last run ended with. */
+export function afterResend<T extends ShortStatus>(status: T, job: JobEntry | undefined): T {
+  return job?.resentOver === status.updated ? { ...status, stage: 'queued' } : status;
+}
+
+export type ListedStatus = ShortStatus | 'unknown';
+
+async function readList(jobs: JobEntry[]): Promise<Record<string, ListedStatus>> {
+  const live = await fetchShortStatuses(jobs.map((job) => job.id));
+  const found: Record<string, ListedStatus> = {};
+  for (const job of jobs) {
+    const status = live.get(job.id);
+    if (status) found[job.id] = afterResend(status, job);
+    else if (job.ended) found[job.id] = { stage: job.ended, updated: 0 };
+  }
+  const { b2KeyId } = await loadValues();
+  const stored = b2KeyId ? jobs.filter((job) => !found[job.id]).slice(0, MOST_STORED_READS) : [];
+  await Promise.all(
+    stored.map(async (job) => {
+      try {
+        const status = await storedStatus(job.id);
+        if (status) found[job.id] = afterResend(status, job);
+      } catch (error) {
+        reportOnce(job.id, error);
+        found[job.id] = 'unknown';
+      }
+    }),
+  );
+  const { note } = useJobsStore.getState();
+  for (const job of jobs) {
+    const status = found[job.id];
+    if (status && status !== 'unknown' && isOver(status.stage) && job.ended !== status.stage) {
+      note(job.id, { ended: status.stage });
+    }
+  }
+  return found;
+}
+
+/** How far every recap in the list is, from one small answer. */
+export function useListedStatuses(jobs: JobEntry[]) {
   return useQuery({
-    queryKey: ['job', id],
-    queryFn: () => readStatus(id),
-    staleTime: watch ? 60_000 : LIST_STALE_MS,
-    refetchIntervalInBackground: false,
+    queryKey: ['job-list', jobs.map((job) => `${job.id}${job.resentOver ?? ''}`).join()],
+    queryFn: () => readList(jobs),
+    enabled: jobs.length > 0,
+    staleTime: LIST_POLL_MS / 2,
+    placeholderData: (before) => before,
     refetchInterval: (query) => {
-      if (!watch) return false;
-      const stage = query.state.data?.stage;
-      const isOver = stage === 'done' || stage === 'failed';
-      const isTooOld = createdAt !== undefined && Date.now() - createdAt > LONGEST_JOB_MS;
-      return isOver || isTooOld ? false : WATCH_POLL_MS;
+      const isMoving = Object.values(query.state.data ?? {}).some(
+        (one) => one !== 'unknown' && !isOver(one.stage),
+      );
+      return isMoving ? LIST_POLL_MS : false;
     },
   });
+}
+
+/** Everything about one recap, followed while it is open. Until it arrives, what the list already knew is shown. */
+export function useJobStatus(id: string) {
+  const cache = useQueryClient();
+  const job = useJobsStore((s) => s.jobs.find((one) => one.id === id));
+  const known = (): { status: JobStatus | null; isLive: boolean } | undefined => {
+    const lists = cache.getQueriesData<Record<string, ListedStatus>>({ queryKey: ['job-list'] });
+    const listed = lists.map(([, data]) => data?.[id]).find((one) => one && one !== 'unknown');
+    return listed && listed !== 'unknown' ? { status: listed, isLive: true } : undefined;
+  };
+  const query = useQuery({
+    queryKey: ['job', id],
+    queryFn: () =>
+      fetchStatus(id).catch((error: unknown) => {
+        reportOnce(id, error);
+        throw error;
+      }),
+    placeholderData: known,
+    staleTime: LIVE_POLL_MS / 2,
+    refetchInterval: ({ state }) => {
+      const status = state.data?.status;
+      if (status && isOver(afterResend(status, job).stage)) return false;
+      return state.data?.isLive ? LIVE_POLL_MS : STORED_POLL_MS;
+    },
+  });
+  const status = query.data?.status;
+  return { ...query, data: status ? afterResend(status, job) : null };
 }

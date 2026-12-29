@@ -1,13 +1,13 @@
 import { runStudioWorkflow, StudioStepError, syncStudioWorkflows } from '@/features/github/github.api';
 import { FREE_STORAGE_WORKFLOW_FILE } from '@/features/github/studio-workflow';
-import { storage } from '@/features/jobs/jobs.api';
-import { parseRepo } from '@/features/setup/checks';
-import { loadValues } from '@/features/setup/keys.store';
+
+import { myStudio } from '@/features/setup/studio';
 import { StorageFullError } from '@/lib/http';
 
 import { listFiles, readJson, writeJson } from './b2.api';
 import { takeStock, withLimit } from './contents';
 import type { FreeUpPlan, StorageUsage } from './free-up';
+import { storage } from './session';
 
 const USAGE_FILE = 'storage/usage.json';
 const FREE_BYTES = 10e9;
@@ -38,13 +38,11 @@ export async function lookAtStorage(): Promise<StorageUsage> {
 
 /** Has the studio delete exactly what the person saw and approved, and waits until it is done. */
 export async function freeUpStorage(plan: FreeUpPlan): Promise<void> {
-  const values = await loadValues();
-  const repo = parseRepo(values.githubRepo);
-  if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
+  const { token, repo } = await myStudio();
   // A studio set up earlier can't be asked for this until its jobs are brought up to date.
-  await syncStudioWorkflows(values.githubToken, repo);
+  await syncStudioWorkflows(token, repo);
   try {
-    await runStudioWorkflow(values.githubToken, repo, FREE_STORAGE_WORKFLOW_FILE, {
+    await runStudioWorkflow(token, repo, FREE_STORAGE_WORKFLOW_FILE, {
       until: String(plan.until),
     });
   } catch (error) {

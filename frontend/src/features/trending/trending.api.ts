@@ -2,9 +2,8 @@ import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { startStudioWorkflow } from '@/features/github/github.api';
 import { ServiceError } from '@/lib/http';
-import { storage } from '@/features/jobs/jobs.api';
-import { parseRepo } from '@/features/setup/checks';
-import { loadValues } from '@/features/setup/keys.store';
+import { storage } from '@/features/storage/session';
+import { myStudio } from '@/features/setup/studio';
 import { readJson } from '@/features/storage/b2.api';
 
 export type Window = '3d' | '7d';
@@ -90,11 +89,9 @@ export async function refreshTrending(): Promise<RefreshOutcome> {
 }
 
 async function refreshOwn(): Promise<void> {
-  const values = await loadValues();
-  const repo = parseRepo(values.githubRepo);
-  if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
+  const { token, repo } = await myStudio();
   try {
-    await startStudioWorkflow(values.githubToken, repo, TRENDING_WORKFLOW_FILE);
+    await startStudioWorkflow(token, repo, TRENDING_WORKFLOW_FILE);
   } catch (error) {
     if (error instanceof ServiceError && error.status === 404) {
       throw new Error('Trending now is not set up for this studio yet.');

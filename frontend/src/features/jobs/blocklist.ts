@@ -1,6 +1,6 @@
 import { readJson, writeJson } from '@/features/storage/b2.api';
 
-import { storage } from './jobs.api';
+import { storage } from '@/features/storage/session';
 
 const KEY = 'learning/blocklist.json';
 

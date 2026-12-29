@@ -1,5 +1,6 @@
-import { router } from 'expo-router';
-import { LogIn, UserPlus } from 'lucide-react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import LogIn from 'lucide-react-native/icons/log-in';
+import UserPlus from 'lucide-react-native/icons/user-plus';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -18,7 +19,7 @@ import {
   resendConfirmation,
   sendPasswordReset,
 } from '@/features/account/account.api';
-import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
+import { safeNext } from '@/features/account/use-sign-in-guard';
 import { errorMessage } from '@/lib/http';
 
 type Mode = 'login' | 'create' | 'forgot';
@@ -48,7 +49,9 @@ export default function Account() {
     setError(null);
   };
 
-  const enter = () => router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
+  const { next } = useLocalSearchParams<{ next?: string }>();
+
+  const enter = () => router.replace((safeNext(next) ?? '/(tabs)') as '/(tabs)');
 
   const submit = async () => {
     const problem =

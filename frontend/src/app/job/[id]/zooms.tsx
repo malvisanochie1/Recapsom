@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { Crosshair, RefreshCw } from 'lucide-react-native';
+import Crosshair from 'lucide-react-native/icons/crosshair';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import { useMemo, useRef, useState } from 'react';
 import { FlatList, type HostInstance, Image, Pressable, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';

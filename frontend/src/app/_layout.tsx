@@ -1,9 +1,5 @@
 import '../global.css';
 
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
-import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
-import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
 import { type ErrorBoundaryProps, router, Stack } from 'expo-router';
@@ -18,6 +14,7 @@ import { TrialBadge } from '@/components/TrialBadge';
 import { reportProblem } from '@/features/reports/reports.api';
 import { LockGate } from '@/features/security/LockGate';
 import { palette } from '@/theme';
+import { FONT_FILES } from '@/theme/fonts';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -32,7 +29,7 @@ const queryClient = new QueryClient({
 });
 
 export default function RootLayout() {
-  const [isReady] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
+  const [isReady] = useFonts(FONT_FILES);
 
   useEffect(() => {
     if (isReady) void SplashScreen.hideAsync();

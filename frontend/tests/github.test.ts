@@ -105,9 +105,10 @@ describe('a studio on GitHub', () => {
       html_url: '',
       display_title: `Recap ${job}`,
     });
-    github.runs = [run(2, 'newer-job'), run(1, 'this-job')];
-    expect((await latestRecapRun('token', REPO, 0, 'this-job'))?.id).toBe(1);
-    expect(await latestRecapRun('token', REPO, 0, 'not-started')).toBeNull();
+    // A new voice for this recap carries its number too, but it is another recap.
+    github.runs = [run(3, 'revoice:this-job'), run(2, 'newer-job'), run(1, 'this-job'), run(0, 'older-job')];
+    expect(await latestRecapRun('token', REPO, 'this-job')).toMatchObject({ id: 1, ahead: 1 });
+    expect(await latestRecapRun('token', REPO, 'not-started')).toBeNull();
   });
 });
 

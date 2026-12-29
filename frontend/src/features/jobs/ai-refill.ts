@@ -3,9 +3,11 @@ const HOUR_MS = 60 * 60_000;
 /** The hour (0–23) a moment falls on in Pacific time. */
 function pacificHour(at: number): number {
   return Number(
-    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }).format(
-      at,
-    ),
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      hour: 'numeric',
+      hourCycle: 'h23',
+    }).format(at),
   );
 }
 

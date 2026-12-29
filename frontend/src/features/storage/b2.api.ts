@@ -1,4 +1,4 @@
-import { requestJson, ServiceError } from '@/lib/http';
+import { type Kind, requestJson, ServiceError } from '@/lib/http';
 
 import type { StoredFile } from './contents';
 import { attachment } from './disposition';
@@ -29,8 +29,9 @@ export class StorageOpenError extends ServiceError {
     status: number,
     message: string,
     readonly detail: string,
+    kind?: Kind,
   ) {
-    super(SERVICE, status, message);
+    super(SERVICE, status, message, kind);
   }
 }
 
@@ -51,7 +52,14 @@ export async function signIn(keys: B2Keys): Promise<B2Session> {
     { accountId: auth.accountId, bucketName: keys.bucket },
   );
   const bucket = listing.buckets.find((b) => b.bucketName === keys.bucket);
-  if (!bucket) throw new ServiceError(SERVICE, 404, `This key can't reach a bucket named "${keys.bucket}".`);
+  if (!bucket) {
+    throw new ServiceError(
+      SERVICE,
+      404,
+      'This Backblaze key opens another storage. Add your key again.',
+      'key',
+    );
+  }
   return {
     token: auth.authorizationToken,
     apiUrl,
@@ -145,9 +153,14 @@ export async function signedFileUrls(session: B2Session, prefix: string, names: 
   return names.map((name) => `${fileUrl(session, name)}?Authorization=${encodeURIComponent(key)}`);
 }
 
-/** A link that downloads one private file under the given name, valid for a few hours. */
-export async function downloadUrl(session: B2Session, name: string, fileName: string): Promise<string> {
-  const disposition = attachment(fileName);
+/** A link that downloads one private file under the given name, or plays it, valid for a few hours. */
+export async function downloadUrl(
+  session: B2Session,
+  name: string,
+  fileName: string,
+  use: 'save' | 'play' = 'save',
+): Promise<string> {
+  const disposition = use === 'play' ? 'inline' : attachment(fileName);
   const reply = await call<{ authorizationToken: string }>(session, 'b2_get_download_authorization', {
     bucketId: session.bucketId,
     fileNamePrefix: name,

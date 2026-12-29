@@ -6,14 +6,14 @@ import {
   hasStudioWorkflow,
   installStudioWorkflow,
   runStudioWorkflow,
-  StudioStepError,
-  updateStorageWorkflow,
   saveSecrets,
+  StudioStepError,
   type Repo,
 } from '@/features/github/github.api';
-import { PREPARE_STORAGE_WORKFLOW_FILE } from '@/features/github/studio-workflow';
+import { CHECK_TELEGRAM_WORKFLOW_FILE } from '@/features/github/studio-workflow';
 import { connectStudioReports } from '@/features/reports/reports.api';
 import { signIn } from '@/features/storage/b2.api';
+import { limitToStorage, StorageNameTaken } from '@/features/storage/storage-key.api';
 import { requestJson, ServiceError } from '@/lib/http';
 
 import type { Step } from './steps';
@@ -46,59 +46,67 @@ export function newBotUsername(): string {
   return `recapsom_${randomWord(6)}_bot`;
 }
 
-/** Backblaze bucket names are shared by everyone, so the name carries the person's name and a random tail. */
-function newBucketName(login: string): string {
-  const name = login
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '')
-    .slice(0, 30);
-  return `recapsom-${name || 'studio'}-${randomWord(6)}`;
+/** Telegram asks for a short name of its own for each app: letters and numbers only. */
+export function newShortName(): string {
+  return `recapsom${randomWord(5)}`;
 }
 
-function storageProblem(reason: string): string {
-  if (reason === 'key-refused') {
-    return 'Backblaze refused this key. Copy the keyID and the applicationKey again, in full, from the same new key.';
-  }
-  if (reason === 'key-cannot-make-storage') {
-    return 'This key can\'t make storage. Make a new key with Add a New Application Key, keep "All" buckets and Read and Write, then paste it.';
-  }
-  return 'Your storage couldn’t be set up just now. Tap Try again in a few minutes.';
+/** Storage names are shared by everyone on Backblaze, so each person's is random. */
+function newBucketName(): string {
+  return `recapsom-studio-${randomWord(10)}`;
 }
 
-/**
- * Makes the private storage with the studio's own one-off job: the bucket, its web access and
- * a rule that keeps only the latest copy of each file. Browsers can't create buckets themselves.
- */
-async function prepareStorage(values: Values, keyId: string, appKey: string): Promise<string> {
-  const token = values.githubToken?.trim();
+/** Makes the private storage and the key for only that. The pasted key is used for this once and then let go. */
+async function prepareStorage(
+  pasted: { keyId: string; appKey: string; bucket: string },
+  update: (key: string, value: string) => void,
+): Promise<string> {
+  const ask = (bucket: string) => limitToStorage({ ...pasted, bucket });
+  const limited = await ask(pasted.bucket || newBucketName()).catch((error: unknown) => {
+    // A name someone else has (an old one from another Backblaze account, say) just gets a fresh one.
+    if (error instanceof StorageNameTaken) return ask(newBucketName());
+    throw error;
+  });
+  // Opening it from this device is the last proof; a new storage can take a few seconds to answer.
+  await signIn(limited).catch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    await signIn(limited);
+  });
+  update('b2KeyId', limited.keyId);
+  update('b2AppKey', limited.appKey);
+  update('b2Bucket', limited.bucket);
+  update('limitedB2Key', limited.keyId);
+  return limited.isNew
+    ? 'Your private storage is ready, with its own key. You can delete the key you pasted from Backblaze now.'
+    : 'Your private storage is ready.';
+}
+
+const TELEGRAM_ID_PROBLEMS: Record<string, string> = {
+  telegramId: 'Telegram didn’t accept these two values. Copy App api_id and App api_hash again, in full.',
+  telegram: 'Telegram didn’t accept your bot. Open the Telegram bot step and add its token again.',
+};
+
+/** Only the studio can sign in the way a recap does, so it tries the Telegram ID there (about a minute). */
+async function checkTelegramId(values: Values, apiId: string, apiHash: string): Promise<string> {
   const repo = parseRepo(values.githubRepo ?? '');
-  if (!token || !repo) {
+  const token = values.githubToken?.trim();
+  if (!token || !repo) throw new Error('Connect GitHub first: your studio does this check.');
+  await connectStudioReports(token, repo);
+  await saveSecrets(token, repo, {
+    TELEGRAM_API_ID: apiId,
+    TELEGRAM_API_HASH: apiHash,
+    TELEGRAM_BOT_TOKEN: need(values, 'telegramToken', 'bot token in the Telegram bot step'),
+  });
+  try {
+    await runStudioWorkflow(token, repo, CHECK_TELEGRAM_WORKFLOW_FILE);
+  } catch (error) {
+    if (!(error instanceof StudioStepError)) throw error;
     throw new Error(
-      'The GitHub key is missing on this device. Open the GitHub step above and connect it; this Backblaze key stays filled in.',
+      TELEGRAM_ID_PROBLEMS[error.reason] ??
+        'Telegram isn’t answering right now. Tap Try again in a few minutes.',
     );
   }
-  // An older studio may have an older storage job: bring it up to date first.
-  await updateStorageWorkflow(token, repo).catch(() => false);
-  // From here on, a stop on GitHub reports its reason to the owner by itself.
-  await connectStudioReports(token, repo);
-  let bucket = values.b2Bucket?.trim() || newBucketName(await getLogin(token));
-  for (let attempt = 0; ; attempt += 1) {
-    await saveSecrets(token, repo, { B2_KEY_ID: keyId, B2_APP_KEY: appKey, B2_BUCKET_NAME: bucket });
-    try {
-      await runStudioWorkflow(token, repo, PREPARE_STORAGE_WORKFLOW_FILE);
-      break;
-    } catch (error) {
-      const reason = error instanceof StudioStepError ? error.reason : '';
-      // Storage names are shared by everyone on Backblaze; a taken name (an old one from another
-      // Backblaze account, say) just gets a fresh one.
-      if (reason === 'name-taken' && attempt === 0) {
-        bucket = newBucketName(await getLogin(token));
-        continue;
-      }
-      throw new Error(storageProblem(reason));
-    }
-  }
-  return bucket;
+  return 'It works. Send movies to your bot, and full videos will arrive in the chat.';
 }
 
 /**
@@ -149,19 +157,7 @@ export async function verifyStep(
     case 'backblaze': {
       const keyId = need(values, 'b2KeyId', 'keyID');
       const appKey = need(values, 'b2AppKey', 'applicationKey');
-      const existing = values.b2Bucket?.trim();
-      if (existing) {
-        // Keys brought over from an earlier setup already have their storage.
-        const isReady = await signIn({ keyId, appKey, bucket: existing }).then(
-          () => true,
-          () => false,
-        );
-        if (isReady) return 'Your private storage is ready.';
-      }
-      const bucket = await prepareStorage(values, keyId, appKey);
-      update('b2Bucket', bucket);
-      await signIn({ keyId, appKey, bucket });
-      return 'Your private storage is made and ready.';
+      return prepareStorage({ keyId, appKey, bucket: values.b2Bucket?.trim() ?? '' }, update);
     }
     case 'telegram': {
       const token = need(values, 'telegramToken', 'bot token');
@@ -176,6 +172,24 @@ export async function verifyStep(
       });
       return 'A test message is on its way to your Telegram.';
     }
+    case 'telegramId': {
+      const apiId = need(values, 'telegramApiId', 'App api_id');
+      const apiHash = need(values, 'telegramApiHash', 'App api_hash').toLowerCase();
+      if (!/^\d{4,12}$/.test(apiId)) throw new Error('App api_id is only numbers. Copy it again.');
+      if (!/^[0-9a-f]{32}$/.test(apiHash)) {
+        throw new Error('App api_hash is 32 letters and numbers. Copy it again, in full.');
+      }
+      return checkTelegramId(values, apiId, apiHash);
+    }
+  }
+}
+
+/** The bot already works for a Recapsom account, so its messages can't be read here. */
+export class BotInUse extends Error {
+  constructor() {
+    super(
+      'This bot is already connected to a Recapsom account. Make a new one with /newbot and paste its token.',
+    );
   }
 }
 
@@ -185,13 +199,14 @@ export async function findTelegramChatId(token: string): Promise<string> {
   const updates = await requestJson<{ result: { message?: { chat?: { id: number; type: string } } }[] }>(
     'Telegram',
     `https://api.telegram.org/bot${token.trim()}/getUpdates`,
-  );
+  ).catch((error: unknown) => {
+    throw error instanceof ServiceError && error.status === 409 ? new BotInUse() : error;
+  });
   const chat = [...updates.result].reverse().find((u) => u.message?.chat?.type === 'private')?.message?.chat;
   if (!chat) throw new ServiceError('Telegram', 404, 'Open your bot in Telegram and press Start.');
   return String(chat.id);
 }
 
-/** Finds the studio repository a fresh GitHub token can reach, so it never has to be typed. */
 /**
  * The repository this key was made for. A key can see every public repository of its owner but can only
  * work in the ones picked for it, so each likely one is tried and the first the key can really use wins.

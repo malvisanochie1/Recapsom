@@ -1,70 +1,45 @@
-import { Send } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import Send from 'lucide-react-native/icons/send';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Text } from '@/components/ui/Text';
-import { syncKeys } from '@/features/account/account.api';
-import { saveSecrets } from '@/features/github/github.api';
-import { findBotUsername, parseRepo } from '@/features/setup/checks';
-import { StepCard } from '@/features/setup/components/StepCard';
-import { loadValues, saveValue } from '@/features/setup/keys.store';
-import { STEPS } from '@/features/setup/steps';
-import { errorMessage } from '@/lib/http';
+import { findBotUsername } from '@/features/setup/checks';
+import { loadValues, useSetupStore } from '@/features/setup/keys.store';
+import { isFilled, stepOf } from '@/features/setup/steps';
 import { palette } from '@/theme';
 
-const TELEGRAM = STEPS.find((step) => step.id === 'telegram');
+const openSteps = (params: Record<string, string>) => router.push({ pathname: '/setup', params });
 
-/**
- * Telegram in Settings: connected or not, and the same steps as in setup to connect it any time.
- * Connecting saves the bot to the studio, so finished videos arrive on the phone; the app works either way.
- */
+/** Telegram in Settings: what is connected, what that gives, and the way to the step that adds the rest. */
 export function TelegramCard() {
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [bot, setBot] = useState<string | null>(null);
-  const [isOpen, setOpen] = useState(false);
-  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const verified = useSetupStore((s) => s.verified);
+  const [found, setFound] = useState({ bot: false, id: false, name: '' });
 
-  const isConnected = Boolean(values.telegramToken?.trim() && values.telegramChatId?.trim());
-
-  useEffect(() => {
-    void loadValues().then(setValues);
-  }, []);
-
-  useEffect(() => {
-    if (!isConnected) return;
-    findBotUsername(values.telegramToken ?? '')
-      .then(setBot)
-      .catch(() => setBot(null));
-  }, [isConnected, values.telegramToken]);
-
-  const change = useCallback((key: string, value: string) => {
-    setValues((current) => ({ ...current, [key]: value }));
-    void saveValue(key, value);
-  }, []);
-
-  const connected = async (isVerified: boolean) => {
-    if (!isVerified) return;
-    try {
-      const latest = await loadValues();
-      const repo = parseRepo(latest.githubRepo ?? '');
-      if (!repo || !latest.githubToken)
-        throw new Error('Finish the GitHub step first (Settings, Manage keys).');
-      await saveSecrets(latest.githubToken, repo, {
-        TELEGRAM_BOT_TOKEN: (latest.telegramToken ?? '').trim(),
-        TELEGRAM_CHAT_ID: (latest.telegramChatId ?? '').trim(),
+  useFocusEffect(
+    useCallback(() => {
+      void loadValues().then(async (values) => {
+        const bot = isFilled(stepOf('telegram'), values);
+        setFound((current) => ({ ...current, bot, id: isFilled(stepOf('telegramId'), values) }));
+        const name = bot ? await findBotUsername(values.telegramToken ?? '').catch(() => null) : null;
+        setFound((current) => ({ ...current, name: name ?? '' }));
       });
-      await syncKeys();
-      setValues(latest);
-      setOpen(false);
-      setMessage({ text: 'Connected. Finished videos will now arrive in Telegram too.', isError: false });
-    } catch (error) {
-      setMessage({ text: errorMessage(error), isError: true });
-    }
-  };
+    }, []),
+  );
 
-  if (!TELEGRAM) return null;
+  const hasBot = found.bot && verified.telegram;
+  const hasId = found.id && verified.telegramId;
+  const state = hasBot ? (hasId ? 'Connected' : 'Bot connected') : 'Not connected';
+  const bot = found.name ? `@${found.name}` : 'your bot';
+
+  let about =
+    'Optional. A bot of your own tells you when a recap is ready and lets you run the studio by chat.';
+  if (hasBot && hasId) about = `Send movies to ${bot}, and full videos and updates arrive in that chat.`;
+  else if (hasBot) {
+    about = `Updates go to ${bot}, and you can run the studio by chatting with it. To send it movies and get the full videos there, add your Telegram ID.`;
+  }
 
   return (
     <Card className="gap-4">
@@ -73,46 +48,17 @@ export function TelegramCard() {
         <Text variant="title" className="flex-1">
           Telegram
         </Text>
-        <Text className={isConnected ? 'text-sm text-success' : 'text-sm text-muted'}>
-          {isConnected ? 'Connected' : 'Not connected'}
-        </Text>
+        <Text className={hasBot ? 'text-sm text-success' : 'text-sm text-muted'}>{state}</Text>
       </View>
-      <Text variant="muted">
-        {isConnected
-          ? `Finished videos and updates go to ${bot ? `@${bot}` : 'your bot'} on Telegram, and you can control the studio by chatting with it.`
-          : 'Optional. Connect it to get finished videos on your phone and control the studio by chat. Without it, everything waits here in the app.'}
-      </Text>
-      {isOpen ? (
-        <StepCard
-          step={TELEGRAM}
-          number={1}
-          values={values}
-          isVerified={false}
-          isOpen
-          canSkip={false}
-          onToggle={() => setOpen(false)}
-          onChange={change}
-          onVerified={(isVerified) => void connected(isVerified)}
-        />
-      ) : (
-        <Button
-          label={isConnected ? 'Connect a different bot' : 'Connect Telegram'}
-          variant="secondary"
-          onPress={() => {
-            setMessage(null);
-            if (isConnected) {
-              change('telegramToken', '');
-              change('telegramChatId', '');
-            }
-            setOpen(true);
-          }}
-        />
-      )}
-      {message ? (
-        <Text className={message.isError ? 'text-sm text-danger' : 'text-sm text-success'}>
-          {message.text}
-        </Text>
+      <Text variant="muted">{about}</Text>
+      {hasBot && !hasId ? (
+        <Button label="Add my Telegram ID" onPress={() => openSteps({ for: 'telegramFiles' })} />
       ) : null}
+      <Button
+        label={hasBot ? 'Change my bot' : 'Connect Telegram'}
+        variant="secondary"
+        onPress={() => openSteps({ step: 'telegram' })}
+      />
     </Card>
   );
 }

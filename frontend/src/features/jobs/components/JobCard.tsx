@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { ChevronRight } from 'lucide-react-native';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import { View } from 'react-native';
 
 import { PressableScale } from '@/components/ui/PressableScale';
@@ -9,7 +9,7 @@ import { palette } from '@/theme';
 
 import type { JobEntry } from '../jobs.store';
 import { STAGE_LABELS, type Stage } from '../jobs.types';
-import { useJobStatus } from '../use-job-status';
+import type { ListedStatus } from '../use-job-status';
 
 export function stageTone(stage: Stage | undefined): Tone {
   if (stage === 'done') return 'success';
@@ -18,14 +18,16 @@ export function stageTone(stage: Stage | undefined): Tone {
   return 'progress';
 }
 
-export function stageLabel(stage: Stage | undefined, recap?: number, of?: number): string {
+export function stageLabel(stage: Stage | undefined, recap?: number | null, of?: number | null): string {
   if (!stage) return 'Checking…';
   if (stage === 'making' && recap && of) return `Making recap ${recap} of ${of}`;
   return STAGE_LABELS[stage];
 }
 
-export function JobCard({ job }: { job: JobEntry }) {
-  const { data, isError } = useJobStatus(job.id, job.createdAt, { watch: false });
+/** One recap in the list. `status` is missing while it is being read, and 'unknown' when it couldn't be. */
+export function JobCard({ job, status }: { job: JobEntry; status: ListedStatus | undefined }) {
+  const isUnknown = status === 'unknown';
+  const known = isUnknown ? undefined : status;
   const date = new Date(job.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   return (
     <PressableScale
@@ -41,8 +43,8 @@ export function JobCard({ job }: { job: JobEntry }) {
           {date} · {job.recaps} {job.recaps === 1 ? 'recap' : 'recaps'}
         </Text>
         <StatusPill
-          label={isError && !data ? 'Couldn’t check, open to retry' : stageLabel(data?.stage, data?.recap, data?.of)}
-          tone={isError && !data ? 'danger' : stageTone(data?.stage)}
+          label={isUnknown ? 'Can’t check right now' : stageLabel(known?.stage, known?.recap, known?.of)}
+          tone={stageTone(known?.stage)}
         />
       </View>
       <ChevronRight size={20} color={palette.faint} />

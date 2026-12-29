@@ -24,7 +24,12 @@ export function storageName(jobId: string, recap: number, kind: VideoKind): stri
  * The same file name the engine gives the video on Telegram and the watch page: the YouTube title
  * ("Kyle Movie Recap - He Trusted the Wrong Woman.mp4"), tall and short marked.
  */
-export function downloadName(result: RecapResult, movieTitle: string, recaps: number, kind: VideoKind): string {
+export function downloadName(
+  result: RecapResult,
+  movieTitle: string,
+  recaps: number,
+  kind: VideoKind,
+): string {
   const clean = (text: string) =>
     text
       .replace(/[:|]/g, ' -')
@@ -34,6 +39,7 @@ export function downloadName(result: RecapResult, movieTitle: string, recaps: nu
       .replace(/^[ .\-_]+|[ .\-_]+$/g, '');
   const title = result.kit?.youtubeTitles?.[0] ?? result.youtubeTitles[0] ?? '';
   let base = clean(title).slice(0, 120);
-  if (!base) base = `${clean(movieTitle).slice(0, 80) || 'Movie'} Movie Recap${recaps > 1 ? ` ${result.number}` : ''}`;
+  if (!base)
+    base = `${clean(movieTitle).slice(0, 80) || 'Movie'} Movie Recap${recaps > 1 ? ` ${result.number}` : ''}`;
   return `${base}${SUFFIX[kind]}.mp4`;
 }

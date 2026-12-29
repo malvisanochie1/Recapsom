@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAiAllowanceStop, nextAiRefill } from '@/features/jobs/ai-refill';
 import { downloadName, storageName, videosOf } from '@/features/jobs/downloads';
 import type { RecapResult } from '@/features/jobs/jobs.types';
-import { explainStop } from '@/features/jobs/stop-reason';
-import { errorMessage, requestJson } from '@/lib/http';
+import { explainRun, explainStop } from '@/features/jobs/stop-reason';
+import { stepToFix } from '@/features/setup/needs';
+import { errorMessage, isOurProblem, requestJson, type ServiceError } from '@/lib/http';
 import {
   describeItem,
   planFreeUp,
@@ -67,15 +68,42 @@ describe('what "Free up storage" says before it deletes anything', () => {
 });
 
 describe('why a recap stopped', () => {
-  it('names a problem only when the person can fix it', () => {
-    expect(explainStop('Backblaze key can manage other keys')).toContain(
-      'Backblaze key needs to be replaced',
+  it('is told in the studio’s own plain words, with a button only for a key that was really refused', () => {
+    const refused = explainStop(
+      'Groq refused its key. Open Settings in the app and check the Groq key',
+      'groq',
     );
-    expect(explainStop('Backblaze: storage is full (the free plan holds 10 GB)')).toContain(
-      'Choose what to delete',
-    );
-    const technical = explainStop('unexpected AttributeError: module cv2 has no attribute');
-    expect(technical).not.toMatch(/cv2|Attribute|key/);
+    expect(refused.step?.id).toBe('groq');
+    const spent = explainStop("today's free AI allowance is used up. Say “resume” after 9 am", '');
+    expect(spent).toMatchObject({
+      step: null,
+      text: "Today's free AI allowance is used up. Tap Resume after 9 am.",
+    });
+    expect(explainStop('your storage is full (the free plan holds 10 GB)', 'storage')).toMatchObject({
+      isStorageFull: true,
+      step: null,
+    });
+    expect(explainStop(undefined, undefined).text).toContain('on our side');
+  });
+
+  it.each([
+    ['Backblaze: HTTP 401 bad_auth_token', 'backblaze'],
+    ['Gemini: HTTP 400 INVALID_ARGUMENT API_KEY_INVALID', 'gemini'],
+    ['Groq: HTTP 401 invalid_api_key', 'groq'],
+  ])('a run that only left “%s” leads to that key', (reason, step) => {
+    expect(explainRun(reason).step?.id).toBe(step);
+  });
+
+  it.each([
+    'unexpected AttributeError: module cv2 has no attribute',
+    'Gemini: HTTP 503 UNAVAILABLE',
+    'Backblaze: daily free download limit reached; it resets at midnight GMT',
+    'Backblaze: storage is full (the free plan holds 10 GB)',
+    '',
+  ])('and “%s” never blames a key or shows technical words', (reason) => {
+    const stop = explainRun(reason);
+    expect(stop.step).toBeNull();
+    expect(stop.text).not.toMatch(/cv2|Attribute|HTTP|replace|check .*key/i);
   });
 
   it('waits for tomorrow’s allowance only when today’s is really used up', () => {
@@ -93,23 +121,68 @@ describe('why a recap stopped', () => {
   });
 });
 
-describe('a full storage', () => {
-  const refuse = (reply: string) => {
-    vi.stubGlobal('fetch', async () => new Response(reply, { status: 403 }));
-    return requestJson('Backblaze', 'https://storage/upload').catch(errorMessage);
+describe('what a service’s “no” is told as', () => {
+  const refuse = async (service: string, status: number, reply: string) => {
+    vi.stubGlobal('fetch', async () => new Response(reply, { status }));
+    const error = await requestJson(service, 'https://service').catch((caught: ServiceError) => caught);
+    return { error: error as ServiceError, text: errorMessage(error), step: stepToFix(error)?.id };
   };
   afterEach(() => vi.unstubAllGlobals());
 
-  it('is called full, never a wrong key', async () => {
-    const message =
-      'Cannot upload files, storage cap exceeded. See the Caps & Alerts page to increase your cap.';
-    for (const reply of [
-      JSON.stringify({ code: 'storage_cap_exceeded', message, status: 403 }),
-      `<Error><Code>AccessDenied</Code><Message>${message}</Message></Error>`,
-    ]) {
-      expect(await refuse(reply)).toContain('Your storage is full');
-    }
-    expect(await refuse('{"code":"access_denied"}')).toContain("didn't accept this key");
+  const FULL = 'Cannot upload files, storage cap exceeded. See the Caps & Alerts page to increase your cap.';
+  const SPENT =
+    'Cannot download file, download bandwidth or transaction (Class B) cap exceeded. See the Caps page.';
+
+  it.each([
+    JSON.stringify({ code: 'storage_cap_exceeded', message: FULL, status: 403 }),
+    `<Error><Code>AccessDenied</Code><Message>${FULL}</Message></Error>`,
+  ])('a full storage is a full storage', async (reply) => {
+    const { text, step } = await refuse('Backblaze', 403, reply);
+    expect(text).toContain('Your storage is full');
+    expect(step).toBeUndefined();
+  });
+
+  it.each([
+    JSON.stringify({ code: 'download_cap_exceeded', message: SPENT, status: 403 }),
+    JSON.stringify({ code: 'transaction_cap_exceeded', status: 403 }),
+    `<Error><Code>AccessDenied</Code><Message>${SPENT}</Message></Error>`,
+  ])('a used-up day says when the next one starts, and is never sent to the owner', async (reply) => {
+    const { error, text, step } = await refuse('Backblaze', 403, reply);
+    expect(text).toMatch(/used up\. They start again at \d/);
+    expect(step).toBeUndefined();
+    expect(isOurProblem(error)).toBe(false);
+  });
+
+  it.each([
+    ['Groq', 401, '{"error":{"code":"invalid_api_key"}}', 'groq'],
+    [
+      'Gemini',
+      400,
+      '{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}',
+      'gemini',
+    ],
+    ['GitHub', 401, '{"message":"Bad credentials"}', 'github'],
+    ['GitHub', 403, '{"message":"Resource not accessible by personal access token"}', 'github'],
+    ['Backblaze', 401, '{"code":"bad_auth_token"}', 'backblaze'],
+    ['Telegram', 401, '{"description":"Unauthorized"}', 'telegram'],
+  ])('a key %s really refused leads to its step', async (service, status, reply, step) => {
+    const answer = await refuse(service, status, reply);
+    expect(answer.text).toContain(`${service} didn't accept this key`);
+    expect(answer.step).toBe(step);
+  });
+
+  it.each([
+    ['Telegram', 403, '{"description":"Forbidden: bot was blocked by the user"}', 'tap Start'],
+    ['GitHub', 403, '{"message":"API rate limit exceeded"}', 'short break'],
+    ['Groq', 429, '{}', 'short break'],
+    ['Groq', 503, '{}', "It isn't you"],
+    ['Backblaze', 403, '{"code":"access_denied"}', 'Sign in to Backblaze'],
+    ['Gemini', 400, '{"error":{"status":"INVALID_ARGUMENT"}}', 'just now'],
+  ])('%s answering %i for another reason never blames a key', async (service, status, reply, words) => {
+    const answer = await refuse(service, status, reply);
+    expect(answer.text).toContain(words);
+    expect(answer.text).not.toMatch(/\bkey\b/);
+    expect(answer.step).toBeUndefined();
   });
 });
 

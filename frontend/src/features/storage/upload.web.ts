@@ -1,4 +1,4 @@
-import { ServiceError, storageFull, StorageFullError } from '@/lib/http';
+import { ServiceError, storageLimit } from '@/lib/http';
 
 import { objectUrl, xmlValues, type B2Session } from './b2.api.web';
 import type { UploadProgress } from './movie-rules';
@@ -32,24 +32,24 @@ function saveState(state: UploadState | null): void {
 
 async function s3(session: B2Session, url: string, init: RequestInit): Promise<Response> {
   let lastStatus = 0;
+  let limit: ServiceError | null = null;
   for (let attempt = 0; attempt < PART_ATTEMPTS; attempt += 1) {
     try {
       const response = await session.client.fetch(url, init);
       if (response.ok) return response;
-      const full = storageFull('Backblaze', await response.text());
-      if (full) throw full;
+      limit = storageLimit('Backblaze', await response.text());
       lastStatus = response.status;
-      if (response.status < 500 && response.status !== 429) break;
-    } catch (error) {
-      if (error instanceof StorageFullError) throw error;
+      if (limit || (response.status < 500 && response.status !== 429)) break;
+    } catch {
       lastStatus = 0;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
   }
+  if (limit) throw limit;
   throw new ServiceError(
     'Backblaze',
     lastStatus,
-    'The upload stopped. Tap upload again to continue where it left off.',
+    'The upload stopped. Tap Start again to continue where it left off.',
   );
 }
 

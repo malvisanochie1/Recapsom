@@ -1,5 +1,6 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { Pause, Volume2 } from 'lucide-react-native';
+import Pause from 'lucide-react-native/icons/pause';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import { useEffect } from 'react';
 
 import { Button } from '@/components/ui/Button';

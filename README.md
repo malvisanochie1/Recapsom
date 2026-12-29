@@ -40,16 +40,18 @@ phone only starts jobs and plays the results.
 | **A camera that follows the story** | Slow, eased zooms glide toward whatever the narration is talking about. |
 | **Built-in copyright care** | Short cuts, out of film order, little original sound, no music, and a risk meter on every recap. |
 | **Private links** | A watch page with both cuts and download buttons, behind a 32-character code that expires. |
-| **Keys checked live** | Each key is verified as you paste it, kept in the phone's Keystore, and saved encrypted to GitHub. |
+| **Keys checked live** | Each key is verified as you paste it, kept in the phone's Keystore, and saved encrypted to GitHub. The storage key only opens Recapsom's own storage. |
 | **Fingerprint lock** | Optional lock after five minutes away. |
 
 ## How it works
 
-1. Set up once: paste five keys; each one is checked live and saved encrypted to your GitHub.
+1. Sign up and look around. A key is asked for only by what needs it; each one is checked live and saved encrypted to
+   your GitHub.
 2. Add a movie from your phone (resumable upload) or by link, and pick how many recaps.
 3. GitHub Actions studies the movie, writes and voices each recap, and renders both cuts.
-4. Each finished recap arrives on Telegram with its watch link, titles, description and tags.
-5. Watch, download, and post.
+4. Each finished recap waits in the app with its watch link, titles, description and tags. With your own Telegram bot
+   and ID, movies can come in from the chat and full videos go out to it.
+5. Watch, download, and post. Videos and movies are deleted after 7 days; the texts stay.
 
 ## Tech stack
 
@@ -77,7 +79,8 @@ Recapsom/
 │       └── theme/         colours, fonts, motion
 │   └── tests/         keys, messages, progress and the jobs a studio gets
 ├── backend/           job runners, account database and server functions (TypeScript)
-│   └── tests/         privacy rules, saved keys and the publishing jobs
+│   ├── edge/          server functions: bot, studio linking, progress, storage key, reports, trending
+│   └── tests/         privacy rules, saved keys, the server functions and the publishing jobs
 ├── docs/              icon and screenshots
 └── .github/           recap, tests, website, APK build, updates and engine releases
 ```
@@ -99,7 +102,7 @@ npm run typecheck && npm test      # in frontend/ and again in backend/
 npm run secret-scan                # in backend/: no key was ever saved in the project
 ```
 
-Open the app, follow **Set up your studio**, and paste each key when asked. Nothing is read from `.env` files;
+Open the app, start something, and paste each key when asked. Nothing is read from `.env` files;
 every key goes in through the app.
 
 ## Build and release
@@ -115,6 +118,7 @@ Every update runs **Tests** first and is stopped if one fails.
 | **Publish engine image** | Tests a new engine, numbers it and puts it on the trial. With a number, makes that engine live. |
 | **Recap** | Makes recaps for one job (started by the app). |
 | **Service check** | Tests every key and service end to end and reports to Telegram. |
+| **Set up the Telegram bot** | Deploys the server functions: the live ones from `main`, the trial's own copies from a `release-*` branch. |
 | **Setup Expo project** | Run once to link the app to your Expo account. |
 
 ### Releasing

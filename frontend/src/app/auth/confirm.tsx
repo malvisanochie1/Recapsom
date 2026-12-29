@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { MailCheck } from 'lucide-react-native';
+import MailCheck from 'lucide-react-native/icons/mail-check';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
@@ -12,14 +12,13 @@ import { Text } from '@/components/ui/Text';
 import { enterStudio, finishSignUp, resendConfirmation, verifyCode } from '@/features/account/account.api';
 import { CodeEntry } from '@/features/account/components/CodeEntry';
 import { useLinkSession } from '@/features/account/use-link-session';
-import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
 import { palette } from '@/theme';
 import { errorMessage } from '@/lib/http';
 
 type Phase = 'checking' | 'waiting' | 'password';
 
 function goOn() {
-  router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
+  router.replace('/(tabs)');
 }
 
 /** After sign-up: the Confirm email button lands here, or the code from the email is typed here. */

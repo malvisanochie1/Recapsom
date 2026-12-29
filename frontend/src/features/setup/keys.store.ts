@@ -29,16 +29,26 @@ export const useSetupStore = create<SetupState>()(
       markSaved: (isSaved) => set({ savedToGitHub: isSaved }),
       reset: () => set({ verified: nothingVerified, savedToGitHub: false }),
     }),
-    { name: 'recapsom.setup', storage: createJSONStorage(() => AsyncStorage) },
+    {
+      name: 'recapsom.setup',
+      storage: createJSONStorage(() => AsyncStorage),
+      // A step added since the last visit starts as not done.
+      merge: (kept, fresh) => {
+        const saved = (kept ?? {}) as Partial<SetupState>;
+        return { ...fresh, ...saved, verified: { ...nothingVerified, ...saved.verified } };
+      },
+    },
   ),
 );
 
-export function isSetupComplete(state: Pick<SetupState, 'verified' | 'savedToGitHub'>): boolean {
-  return state.savedToGitHub && STEPS.every((step) => state.verified[step.id]);
-}
-
-// Besides the keys: the bot username suggested to this person, kept so it stays the same between visits.
-const FIELD_KEYS = [...STEPS.flatMap((step) => step.fields.map((field) => field.key)), 'botUsername'];
+// Besides the keys: the names suggested to this person, kept so they stay the same between visits, and which
+// Backblaze key was last proven to open only Recapsom's own storage.
+const FIELD_KEYS = [
+  ...STEPS.flatMap((step) => step.fields.map((field) => field.key)),
+  'botUsername',
+  'telegramShortName',
+  'limitedB2Key',
+];
 
 export async function loadValues(): Promise<Record<string, string>> {
   const entries = await Promise.all(

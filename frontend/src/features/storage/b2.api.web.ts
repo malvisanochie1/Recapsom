@@ -1,6 +1,6 @@
 import { AwsClient } from 'aws4fetch';
 
-import { ServiceError, storageFull } from '@/lib/http';
+import { type Kind, readRefusal, ServiceError, storageLimit } from '@/lib/http';
 
 import type { StoredFile } from './contents';
 import { attachment } from './disposition';
@@ -45,15 +45,21 @@ export function objectUrl(session: B2Session, name: string): string {
   return `${session.bucketUrl}/${name.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-/** Status of a signed HEAD on the bucket, or 0 when this region doesn't answer this site. */
-async function probe(client: AwsClient, url: string): Promise<number> {
+/** One region's answer: its status (0 when it doesn't answer this site) and, when it said no, exactly why. */
+async function probe(client: AwsClient, url: string): Promise<{ status: number; reply: string }> {
   try {
-    const response = await client.fetch(url, { method: 'HEAD' });
-    return response.status;
+    const { ok, status } = await client.fetch(url, { method: 'HEAD' });
+    if (ok || (status !== 401 && status !== 403)) return { status, reply: '' };
+    // A HEAD answer has no words in it. Asking for an empty list gets the reason, or shows that the key does work.
+    const asked = await client.fetch(`${url}?list-type=2&max-keys=0`);
+    return asked.ok ? { status: asked.status, reply: '' } : { status, reply: await asked.text() };
   } catch {
-    return 0;
+    return { status: 0, reply: '' };
   }
 }
+
+/** Backblaze's own words for a key it doesn't know. Other regions say it too, so it counts only when all agree. */
+const UNKNOWN_KEY = /InvalidAccessKeyId|SignatureDoesNotMatch|UnauthorizedAccess|not valid/i;
 
 /** A failed sign-in, with what each region answered, for the owner's problem report (no keys in it). */
 export class StorageOpenError extends ServiceError {
@@ -61,15 +67,16 @@ export class StorageOpenError extends ServiceError {
     status: number,
     message: string,
     readonly detail: string,
+    kind?: Kind,
   ) {
-    super(SERVICE, status, message);
+    super(SERVICE, status, message, kind);
   }
 }
 
 export async function signIn(keys: B2Keys): Promise<B2Session> {
   const remembered = globalThis.localStorage?.getItem(REGION_KEY);
   const order = remembered ? [remembered, ...REGIONS.filter((r) => r !== remembered)] : REGIONS;
-  let refused = 0;
+  const refusals: string[] = [];
   const answers: string[] = [];
   for (const region of order) {
     const client = new AwsClient({
@@ -79,25 +86,27 @@ export async function signIn(keys: B2Keys): Promise<B2Session> {
       region,
     });
     const url = bucketUrl(region, keys.bucket);
-    const status = await probe(client, url);
-    answers.push(`${region}: ${status || 'no readable answer'}`);
+    const { status, reply } = await probe(client, url);
+    const code = xmlValues(reply, 'Code')[0];
+    answers.push(`${region}: ${status || 'no readable answer'}${code ? ` ${code}` : ''}`);
     if (status >= 200 && status < 300) {
       globalThis.localStorage?.setItem(REGION_KEY, region);
       return { client, bucketUrl: url, bucketName: keys.bucket };
     }
-    if (status === 401 || status === 403) refused = status;
+    const limit = storageLimit(SERVICE, reply);
+    if (limit) throw limit;
+    if (status === 401 || status === 403) refusals.push(reply);
   }
   const detail = `Website storage check, per region: ${answers.join(', ')}`;
-  if (refused)
-    throw new StorageOpenError(
-      refused,
-      "Backblaze didn't accept this key. Check it and paste it again.",
-      detail,
-    );
+  if (refusals.length && refusals.every((reply) => UNKNOWN_KEY.test(reply))) {
+    const { message } = readRefusal(SERVICE, 401, '');
+    throw new StorageOpenError(401, message, detail, 'key');
+  }
   throw new StorageOpenError(
     0,
-    'Your storage couldn’t be opened just now. Tap Start again in a few minutes.',
+    'Your storage couldn’t be opened just now. Try again in a few minutes.',
     detail,
+    'other',
   );
 }
 
@@ -113,12 +122,14 @@ async function send(session: B2Session, name: string, init: RequestInit): Promis
     const reply = await response.text().catch(() => '');
     const code = xmlValues(reply, 'Code')[0] ?? 'no code';
     const message = xmlValues(reply, 'Message')[0] ?? '';
-    const full = storageFull(SERVICE, reply);
-    if (full) throw full;
+    const limit = storageLimit(SERVICE, reply);
+    if (limit) throw limit;
+    const refusal = readRefusal(SERVICE, UNKNOWN_KEY.test(code) ? 401 : response.status, reply);
     throw new StorageOpenError(
       response.status,
-      `${SERVICE} refused the request (error ${response.status}).`,
+      refusal.message,
       `${init.method ?? 'GET'} ${name}: ${code}${message ? ` (${message})` : ''}`,
+      refusal.kind,
     );
   }
   return response;
@@ -164,9 +175,8 @@ export async function listFiles(session: B2Session): Promise<StoredFile[]> {
     const response = await session.client.fetch(`${session.bucketUrl}?list-type=2&max-keys=1000${page}`, {
       cache: 'no-store',
     });
-    if (!response.ok)
-      throw new ServiceError(SERVICE, response.status, 'Your storage could not be read just now.');
     const xml = await response.text();
+    if (!response.ok) throw readRefusal(SERVICE, response.status, xml);
     for (const [, entry = ''] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
       files.push({
         name: xmlValues(entry, 'Key')[0] ?? '',
@@ -192,9 +202,15 @@ export function xmlValues(xml: string, tag: string): string[] {
   );
 }
 
-/** A link that downloads one private file under the given name, valid for a few hours. */
-export async function downloadUrl(session: B2Session, name: string, fileName: string): Promise<string> {
-  const query = `X-Amz-Expires=${DOWNLOAD_SECONDS}&response-content-disposition=${encodeURIComponent(attachment(fileName))}`;
+/** A link that downloads one private file under the given name, or plays it, valid for a few hours. */
+export async function downloadUrl(
+  session: B2Session,
+  name: string,
+  fileName: string,
+  use: 'save' | 'play' = 'save',
+): Promise<string> {
+  const disposition = use === 'play' ? 'inline' : attachment(fileName);
+  const query = `X-Amz-Expires=${DOWNLOAD_SECONDS}&response-content-disposition=${encodeURIComponent(disposition)}`;
   const signed = await session.client.sign(`${objectUrl(session, name)}?${query}`, {
     method: 'GET',
     aws: { signQuery: true },

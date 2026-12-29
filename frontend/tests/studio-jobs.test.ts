@@ -6,11 +6,14 @@ import { parse } from 'yaml';
 interface Step {
   name: string;
   run: string;
+  uses?: string;
+  if?: string;
   env?: Record<string, string>;
 }
 
 interface Workflow {
   'run-name'?: string;
+  concurrency?: Record<string, unknown>;
   on: { workflow_dispatch: { inputs?: Record<string, { default?: unknown }> } | null };
   jobs: Record<string, { steps: Step[] }>;
 }
@@ -55,10 +58,11 @@ describe('the jobs a studio gets', () => {
       'kit.yml',
       'suggest-movies.yml',
       'free-storage.yml',
-      'prepare-storage.yml',
+      'tidy.yml',
+      'check-telegram.yml',
     ]);
     for (const { steps } of jobs) {
-      for (const step of steps) execFileSync('bash', ['-n', '-c', step.run]);
+      for (const step of steps) if (step.run) execFileSync('bash', ['-n', '-c', step.run]);
     }
   });
 
@@ -69,21 +73,48 @@ describe('the jobs a studio gets', () => {
     expect(engines(await studioJobs('release-1'))).toEqual(new Set(['recapsom-engine:trial']));
   });
 
-  it('open the storage to the live website only, unless the studio is set up on the trial', async () => {
-    const origins = (jobs: Awaited<ReturnType<typeof studioJobs>>) =>
-      JSON.parse(
-        jobs.find((job) => job.file === 'prepare-storage.yml')?.steps[0].env?.ORIGINS ?? '',
-      ) as string[];
-    expect(origins(await studioJobs())).toEqual(['https://recapsom.expo.app']);
-    expect(origins(await studioJobs('release-1'))).toEqual([
-      'https://recapsom.expo.app',
-      'https://recapsom--trial.expo.app',
+  it('talk to the live server, or the trial’s own copy only from the trial website', async () => {
+    const doors = (jobs: Awaited<ReturnType<typeof studioJobs>>) =>
+      new Set(jobs.flatMap((job) => job.content.match(/functions\/v1\/door[\w-]*/g) ?? []));
+    expect(doors(await studioJobs())).toEqual(new Set(['functions/v1/door']));
+    expect(doors(await studioJobs('release-1'))).toEqual(new Set(['functions/v1/door-trial']));
+  });
+
+  it('wait in line for each other instead of replacing one another', async () => {
+    for (const { file, workflow } of await studioJobs()) {
+      if (!['recap.yml', 'rerender.yml', 'tidy.yml'].includes(file)) continue;
+      expect(workflow.concurrency, file).toEqual({
+        group: 'recap',
+        'cancel-in-progress': false,
+        queue: 'max',
+      });
+    }
+  });
+
+  it('carry the last movie over only when a new one was kept', async () => {
+    const recap = (await studioJobs()).find(({ file }) => file === 'recap.yml')!;
+    const names = recap.steps.map((step) => step.name);
+    expect(names).toEqual([
+      "Keep the recap's number private",
+      'The movie from last time',
+      'Make recaps',
+      'Keep the movie for next time',
+      'Tell Recapsom',
     ]);
+    expect(recap.steps[3]!.if).toContain("hashFiles('movies/new')");
+    for (const step of recap.steps) if (step.uses) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it('never hold the database’s own key, and leave their reason where the app reads it', async () => {
+    for (const { file, content } of await studioJobs()) {
+      expect(content, file).not.toContain('SUPABASE_SECRET');
+      if (content.includes('docker run')) expect(content, file).toContain('-e GITHUB_ACTIONS');
+    }
   });
 
   it('count as stopped when the engine stops, so the owner is told', async () => {
     for (const { file, steps } of await studioJobs()) {
-      const engine = steps.find((step) => step.run.includes('recapsom-engine'));
+      const engine = steps.find((step) => step.run?.includes('recapsom-engine'));
       if (!engine) continue;
       expect(() => runStep(engine, { JOB: 'job', RECAP: '1' }, ENGINE_STOPS), file).toThrow();
       expect(() => runStep(engine, { JOB: 'job', RECAP: '1' }, SHOW_COMMAND), file).not.toThrow();
@@ -102,7 +133,7 @@ describe('the jobs a studio gets', () => {
     for (const { file, steps } of await studioJobs()) {
       const report = steps.find((step) => step.name === 'Tell Recapsom');
       for (const name of Object.keys(report?.env ?? {}).filter((key) => /KEY|TOKEN|HASH/.test(key))) {
-        if (name !== 'REPORT_TOKEN') expect(report?.run, `${file} ${name}`).toContain(`"$${name}"`);
+        expect(report?.run, `${file} ${name}`).toContain(`"$${name}"`);
       }
     }
   });

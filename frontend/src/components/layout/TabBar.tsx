@@ -1,5 +1,8 @@
 import type { BottomTabBarProps } from 'expo-router/tabs';
-import { Clapperboard, MessageCircle, Settings, type LucideIcon } from 'lucide-react-native';
+import Clapperboard from 'lucide-react-native/icons/clapperboard';
+import MessageCircle from 'lucide-react-native/icons/message-circle';
+import Settings from 'lucide-react-native/icons/settings';
+import type { LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';

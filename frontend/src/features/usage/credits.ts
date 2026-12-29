@@ -27,10 +27,8 @@ export interface Credits {
   resetsAt: Date;
 }
 
-const GUESSED_LIMITS: Record<string, number> = { flash: 20, 'flash-lite': 500 };
-// Until the first recap is measured: a careful guess at what one 10-minute recap uses.
-const GUESSED_PER_RECAP: Record<string, number> = { flash: 6, 'flash-lite': 60 };
-const GUESSED_RECAP_BYTES = 0.8e9;
+/** Gemini's free requests a day, until its own replies say otherwise. */
+const FREE_LIMITS: Record<string, number> = { flash: 20, 'flash-lite': 500 };
 const FREE_STORAGE = 10e9;
 // The last few percent are left free, so a recap never stops at its very end.
 const USABLE_SHARE = 0.95;
@@ -48,16 +46,18 @@ function nextPacificMidnight(now: Date): Date {
   return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + 1, summer ? 7 : 8));
 }
 
+/** Null until one recap has been made: what a recap uses is measured then, and any number before it is a guess. */
 export function countCredits(
   meter: CreditMeter | null,
   space: { used: number; limit: number } | null,
   now = new Date(),
-): Credits {
-  const isToday = meter?.day === pacificDay(now);
-  const used = isToday ? (meter?.used ?? {}) : {};
-  const made = isToday ? (meter?.recapsToday ?? 0) : 0;
-  const perRecap = Object.keys(meter?.perRecap ?? {}).length ? meter!.perRecap! : GUESSED_PER_RECAP;
-  const limits = { ...GUESSED_LIMITS, ...(meter?.limits ?? {}) };
+): Credits | null {
+  const perRecap = meter?.perRecap ?? {};
+  if (!meter?.recapBytes || !Object.keys(perRecap).length) return null;
+  const isToday = meter.day === pacificDay(now);
+  const used = isToday ? (meter.used ?? {}) : {};
+  const made = isToday ? (meter.recapsToday ?? 0) : 0;
+  const limits = { ...FREE_LIMITS, ...(meter.limits ?? {}) };
 
   const allowance = Math.min(
     ...Object.entries(perRecap)
@@ -65,7 +65,7 @@ export function countCredits(
       .map(([family, need]) => Math.floor(((limits[family] ?? Infinity) - (used[family] ?? 0)) / need)),
   );
   const room = (space?.limit ?? FREE_STORAGE) * USABLE_SHARE - (space?.used ?? 0);
-  const storage = Math.floor(room / (meter?.recapBytes || GUESSED_RECAP_BYTES));
+  const storage = Math.floor(room / meter.recapBytes);
   const left = Math.max(0, Math.min(allowance, storage));
   const total = made + left;
   return {

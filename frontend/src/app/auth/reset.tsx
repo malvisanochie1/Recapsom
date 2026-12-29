@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { KeyRound } from 'lucide-react-native';
+import KeyRound from 'lucide-react-native/icons/key-round';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
@@ -12,7 +12,6 @@ import { Text } from '@/components/ui/Text';
 import { checkPassword, sendPasswordReset, setNewPassword, verifyCode } from '@/features/account/account.api';
 import { CodeEntry } from '@/features/account/components/CodeEntry';
 import { useLinkSession } from '@/features/account/use-link-session';
-import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
 import { errorMessage } from '@/lib/http';
 import { palette } from '@/theme';
 
@@ -48,7 +47,7 @@ export default function Reset() {
     setError(null);
     try {
       await setNewPassword(password);
-      router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
+      router.replace('/(tabs)');
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {

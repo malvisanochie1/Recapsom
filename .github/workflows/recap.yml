@@ -1,4 +1,5 @@
 name: Recap
+run-name: Recap ${{ inputs.job }}
 
 on:
   workflow_dispatch:

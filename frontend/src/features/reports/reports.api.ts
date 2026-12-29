@@ -5,11 +5,14 @@ import * as Crypto from 'expo-crypto';
 import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { saveSecrets, syncStudioWorkflows, type Repo } from '@/features/github/github.api';
-import { loadValues } from '@/features/setup/keys.store';
+import { loadValues, useSetupStore } from '@/features/setup/keys.store';
+import { isFilled, stepOf } from '@/features/setup/steps';
+import { isOurProblem } from '@/lib/http';
+import { serverFunction } from '@/lib/release';
 
 const FUNCTION = 'report';
 
-let connected: Promise<void> | null = null;
+let connected: { studio: string; done: Promise<void> } | null = null;
 
 async function connect(githubToken: string, repo: Repo): Promise<void> {
   // The owner's own repository is left as it is; only friends' studios report.
@@ -20,11 +23,15 @@ async function connect(githubToken: string, repo: Repo): Promise<void> {
     .insert({ hash: bytesToHex(sha256(utf8ToBytes(token))) });
   if (error) throw new Error(error.message);
   await saveSecrets(githubToken, repo, { RECAPSOM_REPORT_TOKEN: token });
-  await linkTelegramBrain();
 }
 
 async function callStudio<T>(body: Record<string, unknown>): Promise<T> {
-  const { data, error } = await supabase().functions.invoke<T & { error?: string }>('studio', { body });
+  const { data, error } = await supabase().functions.invoke<T & { error?: string }>(
+    serverFunction('studio'),
+    {
+      body,
+    },
+  );
   if (error) {
     const context = (error as { context?: Response }).context;
     const message = await context
@@ -38,14 +45,18 @@ async function callStudio<T>(body: Record<string, unknown>): Promise<T> {
 }
 
 /**
- * Gives this person's own Telegram bot the same chat brain as the owner's: their keys go to the
- * server sealed, and Telegram is pointed at it. Done on every app start (it only refreshes the keys
- * when the bot is already linked) and right after Telegram is set up.
+ * Lets this person's own Telegram bot answer them: the keys it needs go to the server sealed, and Telegram is pointed
+ * at it. Done right after a key is added or changed, so a new bot answers at once, and on every app start (it only
+ * refreshes the keys when the bot is already linked). A bot has nothing to work with until the studio has its keys.
  */
 export async function linkTelegramBrain(): Promise<void> {
   if (!hasAccounts) return;
   const values = await loadValues();
-  if (!values.telegramToken || !values.telegramChatId) return;
+  const { verified } = useSetupStore.getState();
+  const isReady = (['github', 'groq', 'backblaze', 'telegram'] as const).every(
+    (id) => verified[id] && isFilled(stepOf(id), values),
+  );
+  if (!isReady) return;
   try {
     await callStudio({
       action: 'link',
@@ -57,9 +68,11 @@ export async function linkTelegramBrain(): Promise<void> {
       b2KeyId: values.b2KeyId,
       b2AppKey: values.b2AppKey,
       b2Bucket: values.b2Bucket,
+      // Only whether it is there: the bot itself never needs the ID.
+      hasTelegramId: verified.telegramId && isFilled(stepOf('telegramId'), values),
     });
   } catch (error) {
-    reportProblem({ where: 'Linking Telegram', reason: describeError(error) });
+    reportError('Linking Telegram', error);
     throw error;
   }
 }
@@ -71,10 +84,14 @@ export async function linkTelegramBrain(): Promise<void> {
  */
 export function connectStudioReports(githubToken: string, repo: Repo): Promise<void> {
   if (!hasAccounts || !githubToken) return Promise.resolve();
-  connected ??= connect(githubToken, repo).catch(() => {
-    connected = null;
-  });
-  return connected;
+  const studio = `${repo.owner}/${repo.name}`;
+  if (connected?.studio !== studio) {
+    const done = connect(githubToken, repo).catch(() => {
+      connected = null;
+    });
+    connected = { studio, done };
+  }
+  return connected.done;
 }
 
 export interface StudioReport {
@@ -123,9 +140,26 @@ export async function listReports(): Promise<StudioReport[]> {
  * Sends a problem the app met itself to the owner: where it happened, the exact reason and any
  * details. Never contains keys. Fire and forget: reporting must never get in the person's way.
  */
-export function reportProblem(problem: { where: string; reason: string; detail?: string; job?: string }): void {
+export function reportProblem(problem: {
+  where: string;
+  reason: string;
+  detail?: string;
+  job?: string;
+}): void {
   if (!hasAccounts) return;
   void call({ action: 'problem', ...problem }).catch(() => undefined);
+}
+
+/** Sends an error to the owner, unless it is the person's own key, limit or connection: nobody can fix those for them. */
+export function reportError(
+  where: string,
+  error: unknown,
+  extra: { job?: string; detail?: string } = {},
+): void {
+  if (!isOurProblem(error)) return;
+  const found = (error as { detail?: unknown } | null)?.detail;
+  const detail = extra.detail ?? (typeof found === 'string' ? found : undefined);
+  reportProblem({ where, reason: describeError(error), ...extra, detail });
 }
 
 /** The exact reason behind an error, for a report: its message plus any service and status. */

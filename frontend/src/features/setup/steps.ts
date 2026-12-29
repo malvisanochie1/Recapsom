@@ -12,20 +12,22 @@ export interface Field {
 
 /**
  * One line of a guide. When `copy` is set, the line shows a Copy button for exactly that value;
- * `{botUsername}` in it is replaced by a free bot username made for this person.
+ * `{botUsername}` and `{shortName}` in it are replaced by free names made for this person.
  * When `link` is set, the line shows a button that opens it, already filled in where the site allows.
  */
 export type Instruction =
   string | { text: string; copy: string } | { text: string; link: string; linkLabel: string };
 
 export interface Step {
-  id: 'github' | 'groq' | 'gemini' | 'backblaze' | 'telegram';
+  id: 'github' | 'groq' | 'gemini' | 'backblaze' | 'telegram' | 'telegramId';
   title: string;
   purpose: string;
   instructions: Instruction[];
   fields: Field[];
-  /** Can be skipped; the studio works without it. */
+  /** Recaps are made without it. */
   optional?: boolean;
+  /** Steps that must be done first, because this one is checked with them. */
+  after?: Step['id'][];
 }
 
 // GitHub has no free Actions minutes limit for public repositories, so the studio is public; every key
@@ -131,11 +133,11 @@ export const STEPS: Step[] = [
         link: 'https://secure.backblaze.com/app_keys.htm',
         linkLabel: 'Open Backblaze keys',
       },
-      'Tap the button Add a New Application Key. Not Generate New Master Application Key: Recapsom refuses the master key, because it can control your whole Backblaze account.',
+      'Tap the button Add a New Application Key.',
       { text: 'In the box Name of Key, paste this name:', copy: 'recapsom' },
       'Do not change anything else. Tap Create New Key at the bottom.',
       'Backblaze now shows two codes, keyID and applicationKey. Copy each one and paste it in the matching box below. Copy them now: the applicationKey is shown only once.',
-      'Do not tap Create a Bucket. Recapsom makes your storage by itself in about a minute.',
+      'Do not tap Create a Bucket. Recapsom makes your storage by itself, and a second key that opens only that storage. Only the second one is kept.',
     ],
     fields: [
       { key: 'b2KeyId', label: 'keyID', placeholder: '00…', isSecret: false, secretName: 'B2_KEY_ID' },
@@ -158,8 +160,8 @@ export const STEPS: Step[] = [
   },
   {
     id: 'telegram',
-    title: 'Telegram (optional)',
-    purpose: 'Sends each finished video to your phone. Without it, you collect them in the app.',
+    title: 'Telegram bot (optional)',
+    purpose: 'Messages you when a recap is ready, and lets you run the studio by chat.',
     optional: true,
     instructions: [
       {
@@ -193,6 +195,51 @@ export const STEPS: Step[] = [
       },
     ],
   },
+  {
+    id: 'telegramId',
+    title: 'Telegram ID (optional)',
+    purpose: 'Send movies to your bot, and get the full videos in the chat, up to 2 GB each.',
+    optional: true,
+    after: ['github', 'telegram'],
+    instructions: [
+      {
+        text: 'Open Telegram’s own page. Type your phone number with its country code (like +234…) and tap Next.',
+        link: 'https://my.telegram.org/auth?to=apps',
+        linkLabel: 'Open my.telegram.org',
+      },
+      'Telegram sends a code to your Telegram app, not by SMS. Type it on the page and tap Sign In.',
+      'If you see a menu, tap API development tools. If you already see App api_id, skip to the last line.',
+      { text: 'In App title, paste:', copy: 'Recapsom' },
+      { text: 'In Short name, paste:', copy: '{shortName}' },
+      'Leave everything else as it is and tap Create application. If it only says ERROR, turn off any VPN or ad blocker and tap it again.',
+      'Copy App api_id and App api_hash into the boxes below. Keep them to yourself, like a password.',
+    ],
+    fields: [
+      {
+        key: 'telegramApiId',
+        label: 'App api_id',
+        placeholder: '12345678',
+        isSecret: false,
+        secretName: 'TELEGRAM_API_ID',
+      },
+      {
+        key: 'telegramApiHash',
+        label: 'App api_hash',
+        placeholder: '32 letters and numbers',
+        isSecret: true,
+        secretName: 'TELEGRAM_API_HASH',
+      },
+    ],
+  },
 ];
 
+export type StepId = Step['id'];
 export type FieldKey = string;
+
+export function stepOf(id: StepId): Step {
+  return STEPS.find((step) => step.id === id)!;
+}
+
+export function isFilled(step: Step, values: Record<string, string>): boolean {
+  return step.fields.every((field) => (values[field.key] ?? '').trim());
+}

@@ -1,5 +1,8 @@
 import { router } from 'expo-router';
-import { Clapperboard, Link2, Sparkles, type LucideIcon } from 'lucide-react-native';
+import Clapperboard from 'lucide-react-native/icons/clapperboard';
+import Link2 from 'lucide-react-native/icons/link-horizontal';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import type { LucideIcon } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -40,7 +43,7 @@ export default function Welcome() {
   const next = () => {
     if (isLast) {
       markSeen();
-      router.replace(hasAccounts ? '/account' : '/setup');
+      router.replace(hasAccounts ? '/account' : '/(tabs)');
       return;
     }
     scroller.current?.scrollTo({ x: (page + 1) * width, animated: true });

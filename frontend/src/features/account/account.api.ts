@@ -3,10 +3,13 @@ import { blake2b } from 'blakejs';
 import * as Crypto from 'expo-crypto';
 import nacl from 'tweetnacl';
 
+import { useChatStore } from '@/features/assistant/assistant.store';
 import { base64ToBytes, bytesToBase64 } from '@/features/github/sealed-box';
 import { type JobEntry, useJobsStore } from '@/features/jobs/jobs.store';
+import { useNoticeStore } from '@/features/notices/notices.store';
 import { clearValues, loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
-import { STEPS } from '@/features/setup/steps';
+import { isFilled, STEPS } from '@/features/setup/steps';
+import { serverFunction } from '@/lib/release';
 import { deleteSecret, readSecret, writeSecret } from '@/lib/secure-store';
 
 import { hasAccounts, MIN_PASSWORD_LENGTH, WEB_ORIGIN } from './config';
@@ -22,6 +25,7 @@ import {
   type WrappedKey,
 } from './vault';
 import { utf8ToText } from '@/lib/utf8';
+import { withTimeout } from '@/lib/with-timeout';
 
 const STUDIO_KEY = 'recapsom.account.studio';
 const IMPORT_KEY = 'recapsom.account.import';
@@ -125,8 +129,6 @@ function readProgress(values: Record<string, string>): Progress {
     ).map((step) => step.id);
     const required = STEPS.filter((step) => !step.optional);
     const saved = required.every((step) => verified.includes(step.id));
-    // Those old vaults were only written once setup had finished, so a skipped optional step was done too.
-    if (saved) verified.push(...STEPS.filter((step) => step.optional).map((step) => step.id));
     return { verified, saved };
   }
 }
@@ -156,13 +158,10 @@ async function applyValues(saved: Record<string, string>): Promise<Record<string
   const done = new Set([...fromAccount.verified, ...here.verified]);
   const store = useSetupStore.getState();
   for (const step of STEPS) {
-    const hasKeys = step.optional || step.fields.every((field) => (merged[field.key] ?? '').trim());
-    store.markVerified(step.id, done.has(step.id) && hasKeys);
+    store.markVerified(step.id, done.has(step.id) && isFilled(step, merged));
   }
-  // markVerified clears the saved flag; put it back when either side had finished.
-  store.markSaved(
-    (fromAccount.saved || here.saved) && STEPS.every((step) => useSetupStore.getState().verified[step.id]),
-  );
+  // markVerified clears the saved flag; put it back when either side had everything in its studio.
+  store.markSaved(fromAccount.saved || here.saved);
   return merged;
 }
 
@@ -390,11 +389,22 @@ export async function refreshKeys(): Promise<void> {
   await saveVault(id, studioKey, await loadValues());
 }
 
+/**
+ * Leaves nothing behind: the keys go from this device, and the server's locked copy for the Telegram bot goes too. That
+ * one needs the sign-in, so it comes first; a server that doesn't answer never keeps anyone signed in.
+ */
 export async function logOut(): Promise<void> {
-  if (hasAccounts)
+  if (hasAccounts) {
+    const unlink = supabase().functions.invoke(serverFunction('studio'), { body: { action: 'unlink' } });
+    await withTimeout<unknown>(
+      Promise.resolve(unlink).catch(() => undefined),
+      8_000,
+      undefined,
+    );
     await supabase()
       .auth.signOut()
       .catch(() => undefined);
+  }
   await Promise.all([
     clearValues(),
     deleteSecret(STUDIO_KEY),
@@ -403,6 +413,8 @@ export async function logOut(): Promise<void> {
   ]);
   useSetupStore.getState().reset();
   useJobsStore.getState().clear();
+  useNoticeStore.getState().reset();
+  useChatStore.getState().clear();
 }
 
 export async function saveJob(job: JobEntry): Promise<void> {

@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
-import { Copy, ExternalLink } from 'lucide-react-native';
+import Copy from 'lucide-react-native/icons/copy';
+import ExternalLink from 'lucide-react-native/icons/external-link';
 import { useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 
@@ -40,7 +41,12 @@ export function PostSheet({ result, jobId, isVisible, onClose }: Props) {
           >
             <View className="h-1 w-10 self-center rounded-full bg-line" />
             <Text variant="title">Ready to post</Text>
-            <KitList kit={result.kit} jobId={jobId} recap={result.number} />
+            <KitList
+              // The picture went with the videos; the words stay.
+              kit={result.deletedAt ? { ...result.kit, thumbnail: undefined } : result.kit}
+              jobId={jobId}
+              recap={result.number}
+            />
             <Text variant="title" className="pt-2">
               Post everywhere
             </Text>

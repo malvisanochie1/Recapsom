@@ -1,6 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
-import { Check, CircleCheck, Copy, ExternalLink, Send } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import CircleCheck from 'lucide-react-native/icons/circle-check';
+import Copy from 'lucide-react-native/icons/copy';
+import ExternalLink from 'lucide-react-native/icons/external-link';
+import Send from 'lucide-react-native/icons/send';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 
@@ -13,14 +17,16 @@ import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
 
 import {
+  BotInUse,
   findBotUsername,
   findStudioRepo,
   findTelegramChatId,
   newBotUsername,
+  newShortName,
   verifyStep,
   type Values,
 } from '../checks';
-import type { Instruction, Step } from '../steps';
+import { stepOf, type Instruction, type Step, type StepId } from '../steps';
 
 const AUTO_CHECK_DELAY_MS = 900;
 const CHAT_POLL_MS = 3000;
@@ -35,9 +41,15 @@ interface Props {
   onToggle: () => void;
   onChange: (key: string, value: string) => void;
   onVerified: (isVerified: boolean) => void;
-  /** Hides the skip button (for example in Settings, where nothing is being finished). */
-  canSkip?: boolean;
+  /** Steps that have to be done before this one can be checked. */
+  waitsFor: StepId[];
+  onOpenStep: (id: StepId) => void;
 }
+
+const CHECKING: Partial<Record<StepId, string>> = {
+  backblaze: 'Making your private storage… this takes a few seconds.',
+  telegramId: 'Trying it from your studio… this takes about a minute.',
+};
 
 /** Telegram links open the Telegram app; everything else opens in the in-app browser. */
 function open(url: string) {
@@ -59,7 +71,8 @@ export function StepCard({
   onToggle,
   onChange,
   onVerified,
-  canSkip = true,
+  waitsFor,
+  onOpenStep,
 }: Props) {
   const [isChecking, setChecking] = useState(false);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
@@ -69,11 +82,8 @@ export function StepCard({
 
   const check = async () => {
     setChecking(true);
-    setMessage(
-      step.id === 'backblaze' && !values.b2Bucket?.trim()
-        ? { text: 'Making your private storage… this takes about a minute.', isError: false }
-        : null,
-    );
+    const wait = CHECKING[step.id];
+    setMessage(wait ? { text: wait, isError: false } : null);
     try {
       setMessage({ text: await verifyStep(step, values, onChange), isError: false });
       onVerified(true);
@@ -89,15 +99,17 @@ export function StepCard({
   const needed = neededFields(step).map((field) => (values[field.key] ?? '').trim());
   const signature = needed.join('\n');
   const isFilled = needed.every(Boolean);
+  const isWaiting = waitsFor.length > 0;
   useEffect(() => {
-    if (!isOpen || isVerified || isChecking || !isFilled || lastTried.current === signature) return;
+    const canCheck = isOpen && !isVerified && !isChecking && isFilled && !isWaiting;
+    if (!canCheck || lastTried.current === signature) return;
     const timer = setTimeout(() => {
       lastTried.current = signature;
       void check();
     }, AUTO_CHECK_DELAY_MS);
     return () => clearTimeout(timer);
     // check reads the latest values; the signature is what decides when to run it.
-  }, [isOpen, isVerified, isChecking, isFilled, signature]);
+  }, [isOpen, isVerified, isChecking, isFilled, isWaiting, signature]);
 
   // GitHub: the studio is found from the key, so it never has to be typed.
   const token = values.githubToken ?? '';
@@ -126,11 +138,13 @@ export function StepCard({
     };
   }, [step.id, token, repo, onChange]);
 
-  // Telegram: a free bot username is made once and kept, so the person only copies it.
+  // Telegram: free names are made once and kept, so the person only copies them.
   const suggested = values.botUsername ?? '';
+  const shortName = values.telegramShortName ?? '';
   useEffect(() => {
     if (step.id === 'telegram' && !suggested) onChange('botUsername', newBotUsername());
-  }, [step.id, suggested, onChange]);
+    if (step.id === 'telegramId' && !shortName) onChange('telegramShortName', newShortName());
+  }, [step.id, suggested, shortName, onChange]);
 
   // Telegram: once the token is in, the bot is found and its chat is picked up when Start is pressed.
   const botToken = values.telegramToken ?? '';
@@ -162,14 +176,23 @@ export function StepCard({
           clearInterval(timer);
           onChange('telegramChatId', found);
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          if (!(error instanceof BotInUse)) return;
+          clearInterval(timer);
+          setMessage({ text: error.message, isError: true });
+        });
     }, CHAT_POLL_MS);
     return () => clearInterval(timer);
   }, [step.id, botName, botToken, chatId, isOpen, onChange]);
 
   const lines = step.instructions.map((line) =>
     typeof line !== 'string' && 'copy' in line
-      ? { ...line, copy: line.copy.replace('{botUsername}', suggested || 'recapsom_studio_bot') }
+      ? {
+          ...line,
+          copy: line.copy
+            .replace('{botUsername}', suggested || 'recapsom_studio_bot')
+            .replace('{shortName}', shortName || 'recapsom'),
+        }
       : line,
   );
 
@@ -221,6 +244,8 @@ export function StepCard({
                   onChange(field.key, text);
                   // A new key may be for another studio: find it again.
                   if (field.key === 'githubToken' && !isManual) onChange('githubRepo', '');
+                  // A new bot has its own chat, found when Start is pressed.
+                  if (field.key === 'telegramToken') onChange('telegramChatId', '');
                   if (isVerified) onVerified(false);
                 }}
               />
@@ -244,19 +269,21 @@ export function StepCard({
               {message.text}
             </Text>
           ) : null}
-          {canSkip && step.optional && !isVerified && !isChecking ? (
-            <Button
-              label="Skip for now"
-              variant="ghost"
-              onPress={() => {
-                setMessage({ text: 'Skipped. Finished videos will be waiting in the app.', isError: false });
-                onVerified(true);
-              }}
-            />
+          {isWaiting && !isVerified ? (
+            <View className="gap-1.5">
+              <Text variant="muted" className="text-sm">
+                {`This step is checked with ${waitsFor.map((id) => stepOf(id).title.replace(' (optional)', '')).join(' and ')}, so do that first.`}
+              </Text>
+              <Button
+                label={`Open ${stepOf(waitsFor[0]!).title.replace(' (optional)', '')}`}
+                variant="secondary"
+                onPress={() => onOpenStep(waitsFor[0]!)}
+              />
+            </View>
           ) : null}
           {isChecking ? (
             <Button label="Checking…" loading onPress={() => undefined} />
-          ) : message?.isError && isFilled ? (
+          ) : message?.isError && isFilled && !isWaiting ? (
             <Button label="Try again" onPress={check} />
           ) : null}
         </View>

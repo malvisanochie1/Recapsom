@@ -1,7 +1,9 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { router, useLocalSearchParams } from 'expo-router';
-import { Film, Link2, Play } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import Film from 'lucide-react-native/icons/film';
+import Link2 from 'lucide-react-native/icons/link-horizontal';
+import Play from 'lucide-react-native/icons/play';
+import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { Header } from '@/components/layout/Header';
@@ -15,9 +17,16 @@ import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
-import { createJob, newUploadName, retryStorage, storage, type MovieSource } from '@/features/jobs/jobs.api';
+import {
+  createJob,
+  loadSettings,
+  newUploadName,
+  type JobSettings,
+  type MovieSource,
+} from '@/features/jobs/jobs.api';
 import { VoicePreview } from '@/features/jobs/components/VoicePreview';
 import { saveJob } from '@/features/account/account.api';
+import { useSignInGuard } from '@/features/account/use-sign-in-guard';
 import { useJobsStore } from '@/features/jobs/jobs.store';
 import {
   DEFAULT_MINUTES,
@@ -36,8 +45,13 @@ import {
   type Language,
   type Voice,
 } from '@/features/jobs/narration';
+import { MOST_RECAPS, mostRecaps } from '@/features/jobs/run-time';
+import { KeysNeeded } from '@/features/setup/components/KeysNeeded';
+import { Problem } from '@/features/setup/components/Problem';
+import { missingFor } from '@/features/setup/needs';
+import type { Step } from '@/features/setup/steps';
+import { retryStorage, storage } from '@/features/storage/session';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
-import { errorMessage } from '@/lib/http';
 
 type SourceKind = 'file' | 'link';
 
@@ -67,6 +81,10 @@ function lengthHint(minutes: number, speed: number | null): string {
 
 const isWeb = Platform.OS === 'web';
 
+const RECAPS = Array.from({ length: MOST_RECAPS }, (_, index) => index + 1);
+// Backblaze gives away this much downloading a day, and the studio has to download the movie once.
+const FREE_DOWNLOAD_BYTES = 1e9;
+
 interface PickedFile {
   uri: string;
   name: string;
@@ -74,9 +92,10 @@ interface PickedFile {
 }
 
 export default function NewRecap() {
+  useSignInGuard();
   const addJob = useJobsStore((s) => s.add);
-  // Coming from Trending now, the movie's title is already filled in.
-  // Coming from Trending now or the Assistant, choices already made are filled in.
+  // Coming from Trending now or the Assistant, choices already made are filled in. `again` is a finished recap whose
+  // movie is gone: only the movie is asked for, and everything written for it is used again.
   const params = useLocalSearchParams<{
     title?: string;
     recaps?: string;
@@ -84,6 +103,7 @@ export default function NewRecap() {
     language?: string;
     captions?: string;
     voice?: string;
+    again?: string;
   }>();
   const given = pickGiven(params);
   const [title, setTitle] = useState(typeof params.title === 'string' ? params.title.slice(0, 120) : '');
@@ -103,12 +123,42 @@ export default function NewRecap() {
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [missing, setMissing] = useState<Step[]>([]);
+  const [before, setBefore] = useState<JobSettings | null>(null);
   const [blocklist, setBlocklist] = useState<Awaited<ReturnType<typeof loadBlocklist>>>([]);
 
   useEffect(() => {
     loadBlocklist().then(setBlocklist, () => setBlocklist([]));
   }, []);
+
+  useEffect(() => {
+    if (!params.again) return;
+    loadSettings(params.again).then((settings) => {
+      setBefore(settings);
+      setTitle(settings.title);
+      setRecaps(settings.recaps);
+      setMinutes(settings.minutes);
+      setLanguage(settings.language ?? DEFAULT_LANGUAGE);
+      setCaptions(settings.captions ?? settings.language ?? DEFAULT_LANGUAGE);
+      setVoice(settings.voice);
+      setSpeed(settings.speed ?? null);
+      setChosenSpeed(settings.speed ?? null);
+    }, setError);
+  }, [params.again]);
+
+  // Keys added a moment ago (this screen was left for them) no longer count as missing.
+  useFocusEffect(
+    useCallback(() => {
+      void missingFor('recap').then((next) => setMissing((current) => (current.length ? next : current)));
+    }, []),
+  );
+
+  const most = mostRecaps(minutes);
+  const changeMinutes = (next: number) => {
+    setMinutes(next);
+    setRecaps((current) => Math.min(current, mostRecaps(next)));
+  };
 
   const blocked = findBlocked(blocklist, title);
 
@@ -119,7 +169,7 @@ export default function NewRecap() {
     const asset = result.assets[0];
     const problem = validateMovie(asset.name, asset.size ?? 0);
     if (problem) {
-      setError(problem);
+      setError(new Error(problem));
       return;
     }
     setFile({ uri: asset.uri, name: asset.name, size: asset.size ?? 0 });
@@ -130,6 +180,9 @@ export default function NewRecap() {
     setError(null);
     setWorking(true);
     try {
+      const needed = await missingFor('recap');
+      setMissing(needed);
+      if (needed.length) return;
       const name = title.trim();
       if (!name) throw new Error('Give the movie a name, so you can find it later.');
       let source: MovieSource;
@@ -161,14 +214,18 @@ export default function NewRecap() {
         minutes,
         voice,
         language,
+        ...(captions !== language ? { captions } : {}),
         speed,
+        ...(before && params.again
+          ? { revoiceOf: params.again, movieOf: params.again, year: before.year }
+          : {}),
       });
       const entry = { id, title: name.slice(0, 120), createdAt: Date.now(), recaps };
       addJob(entry);
       void saveJob(entry).catch(() => undefined);
       router.replace({ pathname: '/job/[id]', params: { id } });
     } catch (caught) {
-      setError(errorMessage(caught));
+      setError(caught);
     } finally {
       setWorking(false);
       setProgress(null);
@@ -178,10 +235,11 @@ export default function NewRecap() {
 
   return (
     <Screen
-      header={<Header title="New recap" />}
+      header={<Header title={before ? 'Make it again' : 'New recap'} />}
       footer={
         <View className="gap-3">
-          {error ? <Text className="text-sm text-danger">{error}</Text> : null}
+          <KeysNeeded action="recap" missing={missing} />
+          <Problem error={error} />
           {stage ? <Text variant="muted">{stage} This can take up to a minute the first time.</Text> : null}
           {progress !== null ? (
             <View className="gap-2">
@@ -194,10 +252,22 @@ export default function NewRecap() {
               </Text>
             </View>
           ) : null}
-          <Button label="Start making recaps" icon={Play} onPress={start} loading={isWorking} />
+          {missing.length ? null : (
+            <Button label="Start making recaps" icon={Play} onPress={start} loading={isWorking} />
+          )}
         </View>
       }
     >
+      {before ? (
+        <Appear>
+          <Card>
+            <Text variant="muted">
+              Send the same movie file again. The story, titles and descriptions are kept, so it isn’t watched
+              or written twice. You can change the voice below.
+            </Text>
+          </Card>
+        </Appear>
+      ) : null}
       <Appear>
         <View className="gap-2">
           <Input
@@ -240,6 +310,7 @@ export default function NewRecap() {
               keyboardType="url"
             />
           )}
+          {file && file.size > FREE_DOWNLOAD_BYTES ? <BigMovieHint /> : null}
           <View className="flex-row items-center gap-2">
             <Link2 size={14} color="#9A9AA6" />
             <Text variant="muted" className="flex-1">
@@ -248,42 +319,51 @@ export default function NewRecap() {
           </View>
         </Card>
       </Appear>
-      <Appear step={2}>
-        <Card className="gap-5">
-          <Choice
-            label="How many recaps"
-            options={[1, 2, 3, 4].map((n) => ({ value: n, label: String(n) }))}
-            value={recaps}
-            onChange={setRecaps}
-          />
-          <Stepper
-            label="Length of each full recap"
-            value={minutes}
-            min={MIN_MINUTES}
-            max={MAX_MINUTES}
-            unit="min"
-            hint={lengthHint(minutes, speed)}
-            onChange={setMinutes}
-          />
-          <Text variant="muted">
-            Each comes as a wide and a tall full video, plus a complete 3-minute version.
-          </Text>
-        </Card>
-      </Appear>
+      {before ? null : (
+        <Appear step={2}>
+          <Card className="gap-5">
+            <Choice
+              label="How many recaps"
+              options={RECAPS.filter((n) => n <= most).map((n) => ({ value: n, label: String(n) }))}
+              value={recaps}
+              onChange={setRecaps}
+            />
+            {most < MOST_RECAPS ? (
+              <Text variant="muted">
+                {`At ${minutes} minutes each, one run can finish ${most} at most. Make more after these are done.`}
+              </Text>
+            ) : null}
+            <Stepper
+              label="Length of each full recap"
+              value={minutes}
+              min={MIN_MINUTES}
+              max={MAX_MINUTES}
+              unit="min"
+              hint={lengthHint(minutes, speed)}
+              onChange={changeMinutes}
+            />
+            <Text variant="muted">
+              Each comes as a wide and a tall full video, plus a complete 3-minute version.
+            </Text>
+          </Card>
+        </Appear>
+      )}
       <Appear step={3}>
         <Card className="gap-5">
-          <Choice<Language>
-            label="Language of the recap"
-            options={LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
-            value={language}
-            onChange={(next) => {
-              setLanguage(next);
-              setCaptions(next);
-              const spoken = firstVoice(next);
-              setVoice(spoken);
-              setSpeed(speedFor(spoken, chosenSpeed));
-            }}
-          />
+          {before ? null : (
+            <Choice<Language>
+              label="Language of the recap"
+              options={LANGUAGES.map((l) => ({ value: l.value, label: l.label }))}
+              value={language}
+              onChange={(next) => {
+                setLanguage(next);
+                setCaptions(next);
+                const spoken = firstVoice(next);
+                setVoice(spoken);
+                setSpeed(speedFor(spoken, chosenSpeed));
+              }}
+            />
+          )}
           <Choice<Language>
             label="Captions in"
             options={LANGUAGES.map((l) => ({
@@ -335,5 +415,32 @@ export default function NewRecap() {
         </Card>
       </Appear>
     </Screen>
+  );
+}
+
+/** For a movie larger than a day of free downloads: Telegram has no such limit. */
+function BigMovieHint() {
+  const [hasTelegramId, setHasTelegramId] = useState<boolean | null>(null);
+  useEffect(() => {
+    void missingFor('telegramFiles').then((steps) => setHasTelegramId(!steps.length));
+  }, []);
+  if (hasTelegramId === null) return null;
+  return (
+    <View className="gap-3 rounded-2xl border border-gold/40 p-4">
+      <Text className="text-sm">
+        This movie is over 1 GB, and Backblaze gives 1 GB of free downloads a day, so your studio may not be
+        able to fetch it.{' '}
+        {hasTelegramId
+          ? 'Send it to your Telegram bot instead: that has no daily limit.'
+          : 'Sent to your own Telegram bot, it has no daily limit.'}
+      </Text>
+      {hasTelegramId ? null : (
+        <Button
+          label="Set that up"
+          variant="secondary"
+          onPress={() => router.push({ pathname: '/setup', params: { for: 'telegramFiles' } })}
+        />
+      )}
+    </View>
   );
 }

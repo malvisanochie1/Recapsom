@@ -1,6 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { AlertTriangle, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react-native';
+import AlertTriangle from 'lucide-react-native/icons/triangle-exclamation-point';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
+import ShieldCheck from 'lucide-react-native/icons/shield-check';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 
@@ -82,7 +85,11 @@ function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
           />
         </>
       ) : (
-        <Button label="Send the code" loading={isBusy} onPress={() => void run(sendOwnerCode, () => setSent(true))} />
+        <Button
+          label="Send the code"
+          loading={isBusy}
+          onPress={() => void run(sendOwnerCode, () => setSent(true))}
+        />
       )}
       {message ? <Text className="text-sm text-danger">{message}</Text> : null}
     </Card>
@@ -94,19 +101,26 @@ function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
  * get no hint: the reason and the details are the facts to go on.
  */
 function fixFor(reason: string): string | null {
-  if (/manage other keys/i.test(reason))
-    return 'The engine refuses Backblaze keys that can create or delete other keys (writeKeys or deleteKeys).';
-  if (/key-refused/i.test(reason)) return 'Backblaze rejected the key ID or key. The user must paste the key again.';
-  if (/key-cannot-make-storage/i.test(reason))
-    return 'Backblaze answered "unauthorized" when the studio tried to create the storage with this key.';
-  if (/name-taken/i.test(reason)) return 'The storage name belongs to another Backblaze account. The app picks a new name on the next try.';
-  if (/still closed after reopening/i.test(reason))
-    return 'The storage job ran, but the website still could not read the bucket. Compare the per-region answers in the details.';
+  if (/unexpected \w+|ffmpeg failed/i.test(reason))
+    return 'A fault in the engine. The details show the exact place.';
+  if (/Backblaze: HTTP 401|cannot reach the Recapsom bucket/i.test(reason))
+    return 'Backblaze rejected this person’s storage key. The app shows them the button to replace it.';
+  if (/Gemini: HTTP 40[013]|Groq: HTTP 401/i.test(reason))
+    return 'The service rejected this person’s own key. The app shows them the button to replace it.';
+  if (/PerDay|free AI allowance|daily free/i.test(reason))
+    return 'A free daily limit of this person’s own account. It refills by itself.';
+  if (/storage is full/i.test(reason))
+    return 'This person’s own storage is full. The app asks them what to delete.';
+  if (/Opening storage, twice/i.test(reason))
+    return 'The server opened the storage to the website, but it still could not be read. Compare the per-region answers in the details.';
+  if (/HTTP 5\d\d|network error|timed out/i.test(reason))
+    return 'The service was down for a moment. Resume usually works.';
   return null;
 }
 
 function ReportCard({ report }: { report: StudioReport }) {
   const [isOpen, setOpen] = useState(false);
+  const fix = fixFor(`${report.source}: ${report.reason ?? ''}`);
   return (
     <Card className="gap-2">
       <View className="flex-row items-center gap-3">
@@ -122,9 +136,7 @@ function ReportCard({ report }: { report: StudioReport }) {
         {report.run ? ` · run ${report.run}` : ''}
       </Text>
       <Text>{report.reason || 'No reason was given. The details below show where it stopped.'}</Text>
-      {report.reason && fixFor(report.reason) ? (
-        <Text className="text-sm text-gold">{fixFor(report.reason)}</Text>
-      ) : null}
+      {fix ? <Text className="text-sm text-gold">{fix}</Text> : null}
       {report.log ? (
         <>
           <Pressable
@@ -132,7 +144,11 @@ function ReportCard({ report }: { report: StudioReport }) {
             onPress={() => setOpen((open) => !open)}
             className="flex-row items-center gap-2 py-1"
           >
-            {isOpen ? <ChevronUp size={16} color={palette.gold} /> : <ChevronDown size={16} color={palette.gold} />}
+            {isOpen ? (
+              <ChevronUp size={16} color={palette.gold} />
+            ) : (
+              <ChevronDown size={16} color={palette.gold} />
+            )}
             <Text className="text-sm text-gold">{isOpen ? 'Hide the details' : 'Show the details'}</Text>
           </Pressable>
           {isOpen ? (
@@ -193,7 +209,9 @@ export default function OwnerScreen() {
   } else if (!reports.data?.length) {
     body = (
       <Card>
-        <Text variant="muted">No studio has stopped since reports began. New ones appear here and in your Telegram.</Text>
+        <Text variant="muted">
+          No studio has stopped since reports began. New ones appear here and in your Telegram.
+        </Text>
       </Card>
     );
   } else {

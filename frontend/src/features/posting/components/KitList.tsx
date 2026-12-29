@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
-import { Check, Copy } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Copy from 'lucide-react-native/icons/copy';
 import { useState } from 'react';
 import { Image, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
@@ -9,8 +10,7 @@ import { PressableScale } from '@/components/ui/PressableScale';
 import { Text } from '@/components/ui/Text';
 import { startKit } from '@/features/github/github.api';
 import type { PostingKit } from '@/features/jobs/jobs.types';
-import { parseRepo } from '@/features/setup/checks';
-import { loadValues } from '@/features/setup/keys.store';
+import { myStudio } from '@/features/setup/studio';
 import { errorMessage } from '@/lib/http';
 import { palette } from '@/theme';
 
@@ -53,10 +53,8 @@ export function KitList({ kit, jobId, recap }: { kit?: PostingKit; jobId: string
     setBusy(true);
     setState(null);
     try {
-      const values = await loadValues();
-      const repo = parseRepo(values.githubRepo);
-      if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
-      await startKit(values.githubToken, repo, { job: jobId, recap });
+      const { token, repo } = await myStudio();
+      await startKit(token, repo, { job: jobId, recap });
       setState({ text: 'Writing it now. Open this recap again in about 2 minutes.', isError: false });
     } catch (error) {
       setState({ text: errorMessage(error), isError: true });

@@ -1,7 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
-import { Clapperboard, Flame, Play, RefreshCw } from 'lucide-react-native';
+import Clapperboard from 'lucide-react-native/icons/clapperboard';
+import Flame from 'lucide-react-native/icons/flame';
+import Play from 'lucide-react-native/icons/play';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import { useState } from 'react';
 import { ActivityIndicator, Image, View } from 'react-native';
 

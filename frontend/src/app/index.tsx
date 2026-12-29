@@ -2,25 +2,23 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
-import { isSignedIn, pullJobs, refreshKeys } from '@/features/account/account.api';
+import { isSignedIn, pullJobs } from '@/features/account/account.api';
 import { hasAccounts } from '@/features/account/config';
 import { useLockStore } from '@/features/security/lock.store';
-import { isSetupComplete, useSetupStore } from '@/features/setup/keys.store';
+import { useSetupStore } from '@/features/setup/keys.store';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { useHydrated } from '@/lib/use-hydrated';
 import { withTimeout } from '@/lib/with-timeout';
 import { palette } from '@/theme';
 
-/** Welcome first, then log in, then setup only if the studio has no keys yet, then the studio. */
+/** Welcome first, then log in, then straight into the app. Keys are asked for only by what needs them. */
 export default function Entry() {
   const isHydrated = useHydrated(useLockStore, useSetupStore);
   const hasSeenWelcome = useLockStore((s) => s.hasSeenWelcome);
   const [attempt, setAttempt] = useState(0);
   const [isSlow, setSlow] = useState(false);
 
-  // Runs once per attempt. It must not re-run when setup progress changes while keys are being
-  // restored, or it would keep cancelling itself and leave an empty screen.
   useEffect(() => {
     if (!isHydrated) return;
     let isCurrent = true;
@@ -39,16 +37,8 @@ export default function Entry() {
         if (isCurrent) router.replace('/account');
         return;
       }
-      if (hasAccounts) {
-        void pullJobs().catch(() => undefined);
-        // Steps finished on another phone count here too; a short wait at most, never a block.
-        await withTimeout(
-          refreshKeys().catch(() => undefined),
-          6_000,
-          undefined,
-        );
-      }
-      if (isCurrent) router.replace(isSetupComplete(useSetupStore.getState()) ? '/(tabs)' : '/setup');
+      if (hasAccounts) void pullJobs().catch(() => undefined);
+      if (isCurrent) router.replace('/(tabs)');
     };
     void route();
     return () => {

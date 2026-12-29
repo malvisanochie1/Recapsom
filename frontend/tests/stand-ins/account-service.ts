@@ -5,6 +5,9 @@ export class AccountService {
   readonly studios = new Map<string, Row>();
   readonly jobs = new Map<string, Row[]>();
   readonly statuses = new Map<string, Row>();
+  /** The server functions the app called, and what each answers. */
+  readonly called: { name: string; body: Row }[] = [];
+  readonly answers = new Map<string, Row>();
   isReachable = true;
   private signedIn: string | null = null;
 
@@ -13,6 +16,14 @@ export class AccountService {
       this.isReachable ? { data, error: null } : { data: null, error: { status: 0, message: 'network' } };
     const id = () => this.signedIn ?? '';
     return {
+      functions: {
+        invoke: async (name: string, { body }: { body: Row }) => {
+          this.called.push({ name, body });
+          const reply = this.answers.get(name) ?? {};
+          if (!('problem' in reply)) return answer(reply);
+          return { data: null, error: { context: Response.json(reply, { status: 400 }) } };
+        },
+      },
       auth: {
         signInWithPassword: async ({ email }: { email: string }) => {
           if (this.isReachable) this.signedIn = email;
@@ -45,6 +56,13 @@ export class AccountService {
               eq: (_: string, job: string) => ({
                 maybeSingle: async () => answer(this.statuses.get(job) ?? null),
               }),
+              in: async (_: string, jobs: string[]) =>
+                answer(
+                  jobs.flatMap((job) => {
+                    const status = this.statuses.get(job)?.status as Row | undefined;
+                    return status ? [{ job_id: job, ...status }] : [];
+                  }),
+                ),
             }),
           };
         }
