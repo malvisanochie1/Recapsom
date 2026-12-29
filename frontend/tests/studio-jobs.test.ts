@@ -15,9 +15,9 @@ interface Workflow {
   jobs: Record<string, { steps: Step[] }>;
 }
 
-async function studioJobs(trial = '') {
+async function studioJobs(trialBranch = '') {
   vi.resetModules();
-  vi.stubEnv('EXPO_PUBLIC_TRIAL', trial);
+  vi.stubEnv('EXPO_PUBLIC_TRIAL_BRANCH', trialBranch);
   const { STUDIO_WORKFLOWS } = await import('@/features/github/studio-workflow');
   return STUDIO_WORKFLOWS.map(({ path, content }) => {
     const workflow = parse(content) as Workflow;
@@ -66,7 +66,7 @@ describe('the jobs a studio gets', () => {
     const engines = (jobs: Awaited<ReturnType<typeof studioJobs>>) =>
       new Set(jobs.flatMap((job) => job.content.match(/recapsom-engine:[\w-]+/g) ?? []));
     expect(engines(await studioJobs())).toEqual(new Set(['recapsom-engine:latest']));
-    expect(engines(await studioJobs('1'))).toEqual(new Set(['recapsom-engine:trial']));
+    expect(engines(await studioJobs('release-1'))).toEqual(new Set(['recapsom-engine:trial']));
   });
 
   it('open the storage to the live website only, unless the studio is set up on the trial', async () => {
@@ -75,7 +75,7 @@ describe('the jobs a studio gets', () => {
         jobs.find((job) => job.file === 'prepare-storage.yml')?.steps[0].env?.ORIGINS ?? '',
       ) as string[];
     expect(origins(await studioJobs())).toEqual(['https://recapsom.expo.app']);
-    expect(origins(await studioJobs('1'))).toEqual([
+    expect(origins(await studioJobs('release-1'))).toEqual([
       'https://recapsom.expo.app',
       'https://recapsom--trial.expo.app',
     ]);

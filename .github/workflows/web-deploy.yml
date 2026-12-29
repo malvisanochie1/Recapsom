@@ -38,7 +38,7 @@ jobs:
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          EXPO_PUBLIC_TRIAL: ${{ env.IS_LIVE == 'true' && '0' || '1' }}
+          EXPO_PUBLIC_TRIAL_BRANCH: ${{ env.IS_LIVE != 'true' && github.ref_name || '' }}
       - name: Publish
         run: |
           if [ "$IS_LIVE" = "true" ]; then where=(--prod); else where=(--alias trial); fi

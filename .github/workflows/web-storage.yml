@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       origin:
-        description: Website address
+        description: Website addresses that may open the storage, with a space between them
         default: https://recapsom.expo.app
 permissions:
   contents: read

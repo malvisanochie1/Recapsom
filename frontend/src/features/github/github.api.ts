@@ -1,4 +1,5 @@
 import { requestJson, ServiceError } from '@/lib/http';
+import { isTrial, trialBranch } from '@/lib/release';
 import { utf8ToText } from '@/lib/utf8';
 
 import { base64ToBytes, bytesToBase64, sealForGitHub } from './sealed-box';
@@ -49,23 +50,46 @@ export async function saveSecrets(token: string, repo: Repo, secrets: Record<str
   }
 }
 
+/**
+ * Where a studio's jobs start from. The owner's studio is the project itself, so its trial jobs are on the trial's own
+ * branch; every other studio has only the one branch, whose jobs the trial website has already brought up to date.
+ */
+async function jobsBranch(token: string, repo: Repo): Promise<string> {
+  if (!isTrial) return 'main';
+  const url = `${API}/repos/${repo.owner}/${repo.name}/branches/${trialBranch}`;
+  try {
+    await requestJson(SERVICE, url, { headers: headers(token) });
+    return trialBranch;
+  } catch (error) {
+    if (error instanceof ServiceError && error.status === 404) return 'main';
+    throw error;
+  }
+}
+
+async function dispatch(
+  token: string,
+  repo: Repo,
+  file: string,
+  inputs: Record<string, string>,
+): Promise<void> {
+  const ref = await jobsBranch(token, repo);
+  await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/dispatches`, {
+    method: 'POST',
+    headers: { ...headers(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref, inputs }),
+  });
+}
+
 export async function startRecapJob(
   token: string,
   repo: Repo,
   inputs: { job: string; recaps: number; minutes: number },
 ): Promise<void> {
-  await requestJson(
-    SERVICE,
-    `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/recap.yml/dispatches`,
-    {
-      method: 'POST',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ref: 'main',
-        inputs: { job: inputs.job, recaps: String(inputs.recaps), minutes: String(inputs.minutes) },
-      }),
-    },
-  );
+  await dispatch(token, repo, 'recap.yml', {
+    job: inputs.job,
+    recaps: String(inputs.recaps),
+    minutes: String(inputs.minutes),
+  });
 }
 
 export interface StudioRun {
@@ -243,15 +267,7 @@ export async function startRerender(
   repo: Repo,
   inputs: { job: string; recap: number },
 ): Promise<void> {
-  await requestJson(
-    SERVICE,
-    `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/rerender.yml/dispatches`,
-    {
-      method: 'POST',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: 'main', inputs: { job: inputs.job, recap: String(inputs.recap) } }),
-    },
-  );
+  await dispatch(token, repo, 'rerender.yml', { job: inputs.job, recap: String(inputs.recap) });
 }
 
 /** Has the studio write the posting kit for a recap made before kits existed. */
@@ -260,11 +276,7 @@ export async function startKit(
   repo: Repo,
   inputs: { job: string; recap: number },
 ): Promise<void> {
-  await requestJson(SERVICE, `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/kit.yml/dispatches`, {
-    method: 'POST',
-    headers: { ...headers(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ref: 'main', inputs: { job: inputs.job, recap: String(inputs.recap) } }),
-  });
+  await dispatch(token, repo, 'kit.yml', { job: inputs.job, recap: String(inputs.recap) });
 }
 
 /**
@@ -277,20 +289,13 @@ export async function startStudioWorkflow(
   file: string,
   inputs: Record<string, string> = {},
 ): Promise<void> {
-  const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/dispatches`;
-  const dispatch = () =>
-    requestJson(SERVICE, url, {
-      method: 'POST',
-      headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: 'main', inputs }),
-    });
   try {
-    await dispatch();
+    await dispatch(token, repo, file, inputs);
   } catch (error) {
     if (!(error instanceof ServiceError) || error.status !== 404) throw error;
     await installStudioWorkflow(token, repo);
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    await dispatch();
+    await dispatch(token, repo, file, inputs);
   }
 }
 

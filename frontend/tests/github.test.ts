@@ -16,7 +16,8 @@ const REPO = { owner: 'friend', name: 'recapsom-studio' };
 /** GitHub as far as a studio is concerned: files in a repository, and jobs that can be started. */
 class GitHub {
   readonly files = new Map<string, string>();
-  readonly started: { file: string; inputs: Record<string, string> }[] = [];
+  readonly started: { file: string; ref: string; inputs: Record<string, string> }[] = [];
+  readonly branches = new Set(['main']);
   readonly written: string[] = [];
   runs: Record<string, unknown>[] = [];
 
@@ -25,6 +26,9 @@ class GitHub {
     const body = init.body ? (JSON.parse(String(init.body)) as Record<string, never>) : {};
     if (path.startsWith('contents/')) return this.contents(path.slice('contents/'.length), init.method, body);
     if (path.endsWith('/dispatches')) return this.start(path.split('/')[2], body);
+    if (path.startsWith('branches/')) {
+      return new Response('{}', { status: this.branches.has(path.slice('branches/'.length)) ? 200 : 404 });
+    }
     if (path.includes('/runs')) return Response.json({ workflow_runs: this.runs });
     return new Response('{}', { status: 404 });
   };
@@ -40,9 +44,12 @@ class GitHub {
     return Response.json({ sha: 'sha', content: bytesToBase64(new TextEncoder().encode(file)) });
   }
 
-  private start(file: string, { inputs = {} }: { inputs?: Record<string, string> }): Response {
+  private start(
+    file: string,
+    { ref = '', inputs = {} }: { ref?: string; inputs?: Record<string, string> },
+  ): Response {
     if (!this.files.has(`.github/workflows/${file}`)) return new Response('{}', { status: 404 });
-    this.started.push({ file, inputs });
+    this.started.push({ file, ref, inputs });
     return new Response(null, { status: 204 });
   }
 }
@@ -84,7 +91,9 @@ describe('a studio on GitHub', () => {
 
   it('gets a missing job added, then started with what was asked', async () => {
     await startStudioWorkflow('token', REPO, FREE_STORAGE_WORKFLOW_FILE, { everything: 'true' });
-    expect(github.started).toEqual([{ file: FREE_STORAGE_WORKFLOW_FILE, inputs: { everything: 'true' } }]);
+    expect(github.started).toEqual([
+      { file: FREE_STORAGE_WORKFLOW_FILE, ref: 'main', inputs: { everything: 'true' } },
+    ]);
   });
 
   it('shows a recap its own run, never another recap’s', async () => {
@@ -99,6 +108,35 @@ describe('a studio on GitHub', () => {
     github.runs = [run(2, 'newer-job'), run(1, 'this-job')];
     expect((await latestRecapRun('token', REPO, 0, 'this-job'))?.id).toBe(1);
     expect(await latestRecapRun('token', REPO, 0, 'not-started')).toBeNull();
+  });
+});
+
+describe('where a recap starts', () => {
+  const RECAP = { job: 'job', recaps: 1, minutes: 10 };
+
+  async function startFrom(trialBranch: string) {
+    vi.resetModules();
+    vi.stubEnv('EXPO_PUBLIC_TRIAL_BRANCH', trialBranch);
+    github.files.set('.github/workflows/recap.yml', '');
+    const { startRecapJob } = await import('@/features/github/github.api');
+    await startRecapJob('token', REPO, RECAP);
+    return github.started.map(({ ref }) => ref);
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('is the live jobs from the live website, even while a trial exists', async () => {
+    github.branches.add('release-1');
+    expect(await startFrom('')).toEqual(['main']);
+  });
+
+  it('is the trial jobs from the trial website, for the owner’s own project', async () => {
+    github.branches.add('release-1');
+    expect(await startFrom('release-1')).toEqual(['release-1']);
+  });
+
+  it('is the studio’s only branch for everyone else', async () => {
+    expect(await startFrom('release-1')).toEqual(['main']);
   });
 });
 

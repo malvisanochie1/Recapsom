@@ -5,7 +5,7 @@ import { requestJson } from "../lib/http.js";
 /**
  * Lets the web app reach the bucket from a browser. Browsers only talk to Backblaze through
  * its S3-compatible API, and only from origins listed in the bucket's CORS rules. The rule is
- * limited to the one site origin given here; other rules on the bucket are kept as they are.
+ * limited to the site origins given here; other rules on the bucket are kept as they are.
  */
 const RULE_NAME = "recapsomWebApp";
 const ORIGIN_PATTERN = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -22,8 +22,10 @@ interface Bucket {
 }
 
 async function main(): Promise<void> {
-  const origin = (process.argv[2] ?? "").trim().toLowerCase();
-  if (!ORIGIN_PATTERN.test(origin)) throw new CheckError("give the site origin, e.g. https://recapsom.expo.app");
+  const origins = (process.argv[2] ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!origins.length || !origins.every((origin) => ORIGIN_PATTERN.test(origin))) {
+    throw new CheckError("give the site origins, e.g. https://recapsom.expo.app");
+  }
 
   const basic = Buffer.from(`${requireEnv("B2_KEY_ID")}:${requireEnv("B2_APP_KEY")}`).toString("base64");
   const auth = await requestJson<{
@@ -44,7 +46,7 @@ async function main(): Promise<void> {
 
   const rule: CorsRule = {
     corsRuleName: RULE_NAME,
-    allowedOrigins: [origin],
+    allowedOrigins: origins,
     allowedOperations: ["s3_get", "s3_head", "s3_put", "s3_post", "s3_delete"],
     allowedHeaders: ["*"],
     exposeHeaders: ["ETag"],
@@ -57,7 +59,7 @@ async function main(): Promise<void> {
     body: JSON.stringify({ accountId: auth.accountId, bucketId: bucket.bucketId, corsRules: [...others, rule] }),
   });
   const region = new URL(auth.apiInfo.storageApi.s3ApiUrl).hostname.split(".")[1];
-  console.log(`Website access is on for ${origin} (${others.length} other rules kept, region ${region}).`);
+  console.log(`Website access is on for ${origins.join(" and ")} (${others.length} other rules kept, region ${region}).`);
 }
 
 main().catch((error: unknown) => {
