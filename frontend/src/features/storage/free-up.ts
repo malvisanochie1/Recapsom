@@ -82,7 +82,9 @@ export function describeItem(item: StoredItem): string {
 export function warnBeforeDelete({ items, onlyHere }: FreeUpPlan): string {
   if (!onlyHere)
     return 'The videos already sent to your Telegram stay there. Watch links and zoom edits stop.';
-  const which =
-    onlyHere === items.length ? 'These are' : `${onlyHere} of these ${onlyHere === 1 ? 'is' : 'are'}`;
-  return `${which} only in your storage. Once deleted, they can’t be brought back, so download any you want first.`;
+  const isAll = onlyHere === items.length;
+  if (onlyHere === 1) {
+    return `${isAll ? 'This is' : '1 of these is'} only in your storage. Once deleted, it can’t be brought back, so download it first if you want it.`;
+  }
+  return `${isAll ? 'These are' : `${onlyHere} of these are`} only in your storage. Once deleted, they can’t be brought back, so download any you want first.`;
 }

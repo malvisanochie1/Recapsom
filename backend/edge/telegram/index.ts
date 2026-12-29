@@ -1036,10 +1036,13 @@ async function confirmDelete(items: StoredItem[]): Promise<void> {
   });
   if (items.length > MAX_NAMES) names.push(`• and ${items.length - MAX_NAMES} more`);
   const onlyThere = items.filter((item) => !item.inTelegram).length;
-  const which = onlyThere === items.length ? "These are" : `${onlyThere} of these ${onlyThere === 1 ? "is" : "are"}`;
-  const warning = onlyThere
-    ? `⚠️ ${which} only in your storage. Once deleted, they can't be brought back, so download any you want first.`
-    : "The videos already sent to this chat stay here.";
+  const isAll = onlyThere === items.length;
+  let warning = "The videos already sent to this chat stay here.";
+  if (onlyThere === 1) {
+    warning = `⚠️ ${isAll ? "This is" : "1 of these is"} only in your storage. Once deleted, it can't be brought back, so download it first if you want it.`;
+  } else if (onlyThere) {
+    warning = `⚠️ ${isAll ? "These are" : `${onlyThere} of these are`} only in your storage. Once deleted, they can't be brought back, so download any you want first.`;
+  }
   await say(`This deletes ${total(items)}:\n${names.join("\n")}\n\n${warning}\n\nDelete them?`, [
     // The moment the newest of these was finished: exactly these are approved, and nothing finished later.
     [{ text: "Yes, delete these", callback_data: `free:go:${items.at(-1)!.made}` }],

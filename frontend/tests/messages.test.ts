@@ -56,7 +56,7 @@ describe('what "Free up storage" says before it deletes anything', () => {
   it('warns about every video that exists nowhere else', () => {
     const plan = (items: StoredItem[]) => planFreeUp({ ...stored, items }, 'all')!;
     expect(warnBeforeDelete(plan(stored.items!))).toContain('3 of these are only in your storage');
-    expect(warnBeforeDelete(plan([item('First', 10)]))).toContain('These are only in your storage');
+    expect(warnBeforeDelete(plan([item('First', 10)]))).toContain('This is only in your storage');
     expect(warnBeforeDelete(plan([item('Second', 20, { inTelegram: true })]))).toContain('stay there');
   });
 
