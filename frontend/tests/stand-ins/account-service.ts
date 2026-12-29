@@ -8,6 +8,8 @@ export class AccountService {
   /** The server functions the app called, and what each answers. */
   readonly called: { name: string; body: Row }[] = [];
   readonly answers = new Map<string, Row>();
+  /** Where the buttons in the emails lead. */
+  readonly emailLinks: string[] = [];
   isReachable = true;
   private signedIn: string | null = null;
 
@@ -32,6 +34,14 @@ export class AccountService {
         getSession: async () => ({
           data: { session: this.signedIn ? { user: { id: this.signedIn, email: this.signedIn } } : null },
         }),
+        resetPasswordForEmail: async (_: string, { redirectTo }: { redirectTo: string }) => {
+          this.emailLinks.push(redirectTo);
+          return answer({});
+        },
+        signUp: async ({ options }: { options: { emailRedirectTo: string } }) => {
+          this.emailLinks.push(options.emailRedirectTo);
+          return answer({ session: null });
+        },
         signOut: async () => {
           this.signedIn = null;
         },

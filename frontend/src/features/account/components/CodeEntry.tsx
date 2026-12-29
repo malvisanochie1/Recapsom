@@ -72,7 +72,7 @@ export function CodeEntry({ initialEmail, submitLabel, onSubmit, onResend }: Pro
         onPress={() =>
           void run(async () => {
             await onResend(email);
-            setNotice('A new email is on its way.');
+            setNotice('Asked for a new email. It can take a minute.');
           })
         }
       >

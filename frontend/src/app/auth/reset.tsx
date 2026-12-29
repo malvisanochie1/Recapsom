@@ -65,8 +65,8 @@ export default function Reset() {
           </Text>
           <Text className="text-muted">
             {phase === 'newPassword'
-              ? 'Your recaps and history stay. Keys on this device carry over; on a new device, bring them from GitHub again.'
-              : `We sent an email${params.email ? ` to ${params.email}` : ''}. Tap Reset password in it, or type its code below.`}
+              ? 'Your recaps and history stay. Your saved keys were locked with the old password, so any that are not on this device have to be added again.'
+              : `If ${params.email || 'that address'} has a Recapsom account, an email is on its way. Tap Reset password in it, or type its code below. Look in Spam too. If nothing comes in a few minutes, that address may not have an account.`}
           </Text>
         </View>
       </Appear>

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AccountService } from './stand-ins/account-service';
@@ -93,4 +95,16 @@ describe('keys belong to the account', () => {
     expect(unwrapStudioKey(wrapped, PASSWORD)).toEqual(key);
     expect(() => unwrapStudioKey(wrapped, 'another password')).toThrow(/does not open/);
   });
+});
+
+it('the buttons in the emails lead to pages that exist', async () => {
+  usePhone();
+  const { account } = await openApp();
+  await account.sendPasswordReset('ada@example.com');
+  await account.createAccount('ada@example.com', PASSWORD);
+  expect(service.emailLinks).toHaveLength(2);
+  for (const link of service.emailLinks) {
+    const page = new URL(`../src/app${new URL(link).pathname}.tsx`, import.meta.url);
+    expect(existsSync(page), link).toBe(true);
+  }
 });

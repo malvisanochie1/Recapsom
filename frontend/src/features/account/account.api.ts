@@ -339,7 +339,7 @@ export async function finishSignUp(): Promise<boolean> {
 
 export async function sendPasswordReset(email: string): Promise<void> {
   const { error } = await supabase().auth.resetPasswordForEmail(email.trim(), {
-    redirectTo: `${WEB_ORIGIN}/reset`,
+    redirectTo: `${WEB_ORIGIN}/auth/reset`,
   });
   if (error) throw explain(error);
 }
