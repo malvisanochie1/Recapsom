@@ -198,7 +198,9 @@ export async function installStudioWorkflow(token: string, repo: Repo): Promise<
 
 /** A studio file this app wrote (it runs the shared engine, or makes the storage), not one of the owner's own. */
 function isStudioFile(content: string): boolean {
-  return content.includes('ghcr.io/malvisanochie1/recapsom-engine') || content.startsWith('name: Prepare storage');
+  return (
+    content.includes('ghcr.io/malvisanochie1/recapsom-engine') || content.startsWith('name: Prepare storage')
+  );
 }
 
 /**
@@ -269,13 +271,18 @@ export async function startKit(
  * Starts one of the studio's on-request workflows. A studio set up before that workflow existed
  * gets the missing files added first.
  */
-export async function startStudioWorkflow(token: string, repo: Repo, file: string): Promise<void> {
+export async function startStudioWorkflow(
+  token: string,
+  repo: Repo,
+  file: string,
+  inputs: Record<string, string> = {},
+): Promise<void> {
   const url = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/dispatches`;
   const dispatch = () =>
     requestJson(SERVICE, url, {
       method: 'POST',
       headers: { ...headers(token), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: 'main' }),
+      body: JSON.stringify({ ref: 'main', inputs }),
     });
   try {
     await dispatch();

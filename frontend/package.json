@@ -53,14 +53,17 @@
     "@types/react": "~19.3.0",
     "babel-preset-expo": "^58.0.29",
     "prettier-plugin-tailwindcss": "^0.8.1",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit",
-    "format": "prettier --write \"src/**/*.{ts,tsx}\""
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\"",
+    "test": "vitest run"
   },
   "private": true
 }

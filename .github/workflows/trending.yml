@@ -14,23 +14,16 @@ concurrency:
 
 jobs:
   measure:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
-      - name: Fetch engine
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: ./.github/actions/install-engine
         with:
-          repository: malvisanochie1/Recapsom-core
           token: ${{ secrets.ENGINE_REPO_TOKEN }}
-          path: .engine
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install engine
-        run: |
-          pip install --quiet --disable-pip-version-check ./.engine/engine
-          rm -rf .engine
+          media: "false"
+
       - name: Measure and rank
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}

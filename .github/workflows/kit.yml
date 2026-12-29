@@ -21,34 +21,32 @@ concurrency:
 
 jobs:
   kit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      # Anyone can read these logs, so the recap's number is blanked out of them.
+      - name: Keep the recap's number private
+        run: |
+          job=$(jq -r .inputs.job "$GITHUB_EVENT_PATH")
+          echo "::add-mask::$job"
+          echo "::add-mask::${job#*:}"
 
-      - name: Fetch engine
-        uses: actions/checkout@v4
-        with:
-          repository: malvisanochie1/Recapsom-core
-          token: ${{ secrets.ENGINE_REPO_TOKEN }}
-          path: .engine
-          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/install-engine
         with:
-          python-version: "3.12"
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          media: "false"
 
       - name: Install tools
-        run: |
-          pip install --quiet --disable-pip-version-check ./.engine/engine
-          rm -rf .engine
-          cd backend && npm ci --silent
+        working-directory: backend
+        run: npm ci --silent
 
       - name: Posting kit
         working-directory: backend

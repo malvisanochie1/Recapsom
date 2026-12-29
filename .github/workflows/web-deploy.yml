@@ -1,27 +1,48 @@
 name: Publish website
+
+# The live website is published from main. Any other branch goes to the trial website, at its own address and with the
+# trial engine, where an update is checked before anyone else gets it. Neither is published unless every test passes.
+
 on:
-  push: { branches: [main], paths: ['frontend/**'] }
+  push:
+    branches: [main, "release-*"]
+    paths: ["frontend/**", ".github/workflows/web-deploy.yml"]
   workflow_dispatch:
-concurrency: { group: web-deploy, cancel-in-progress: true }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-deploy-${{ github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   deploy:
-    runs-on: ubuntu-latest
+    needs: tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
     defaults: { run: { working-directory: frontend } }
+    env:
+      IS_LIVE: ${{ github.ref == 'refs/heads/main' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - uses: expo/expo-github-action@v8
-        with: { eas-version: latest, token: "${{ secrets.EXPO_TOKEN }}" }
+      - uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8
+        with: { eas-version: 28.5.0, token: "${{ secrets.EXPO_TOKEN }}" }
       - run: npm ci
-      - run: npx tsc --noEmit
       - run: npx expo export --platform web
         env:
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-      - name: Deploy
+          EXPO_PUBLIC_TRIAL: ${{ env.IS_LIVE == 'true' && '0' || '1' }}
+      - name: Publish
         run: |
-          eas deploy --prod --non-interactive --json > deploy.json
-          URL=$(node -p "const d=require('./deploy.json'); d.production?.url ?? d.url ?? JSON.stringify(d)")
+          if [ "$IS_LIVE" = "true" ]; then where=(--prod); else where=(--alias trial); fi
+          eas deploy "${where[@]}" --non-interactive --json > deploy.json
+          URL=$(node -p "const d=require('./deploy.json'); d.production?.url ?? d.aliases?.[0]?.url ?? d.url ?? JSON.stringify(d)")
           echo "Site: $URL"
           echo "## Website: $URL" >> "$GITHUB_STEP_SUMMARY"

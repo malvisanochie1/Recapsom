@@ -8,14 +8,16 @@
   },
   "scripts": {
     "service-check": "tsx src/service-check/index.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && deno check --frozen --node-modules-dir=none edge/*/index.ts",
     "recap": "tsx src/recap/index.ts",
     "voice-samples": "tsx src/voice-samples/index.ts",
     "web-storage": "tsx src/web-storage/index.ts",
     "database": "tsx src/database/index.ts",
     "import-keys": "tsx src/import-keys/index.ts",
     "keep-awake": "tsx src/keep-awake/index.ts",
-    "telegram-setup": "tsx src/telegram-setup/index.ts"
+    "telegram-setup": "tsx src/telegram-setup/index.ts",
+    "test": "vitest run",
+    "secret-scan": "tsx src/secret-scan/index.ts"
   },
   "dependencies": {
     "blakejs": "^1.2.1",
@@ -23,8 +25,11 @@
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@types/node": "^22.10.0",
+    "deno": "2.9.10",
     "tsx": "^4.19.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "5.1.2"
   }
 }

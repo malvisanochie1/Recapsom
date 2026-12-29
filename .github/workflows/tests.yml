@@ -1,0 +1,39 @@
+name: Tests
+
+# Everything that must be true before an update may reach anyone. The website, phone, bot and database updates all
+# wait for this. Nothing here uses a key or an allowance.
+
+on:
+  push:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci --silent
+      - run: npm run typecheck
+      - run: npm test
+
+  server:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci --silent
+      - run: npm run typecheck
+      - run: npm test
+      - name: No key was ever saved in the project
+        run: npm run --silent secret-scan

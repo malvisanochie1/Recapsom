@@ -1,0 +1,63 @@
+name: Install the engine
+description: >-
+  Installs the engine that is published now, in exactly the versions it was tested with. Everyone's recaps run the
+  live engine; a run started from any other branch uses the trial one. The source is removed once installed.
+
+inputs:
+  token:
+    description: Read-only token for the engine's private repository
+    required: true
+  media:
+    description: Also install ffmpeg and the caption fonts
+    default: "true"
+  extra:
+    description: Optional extra of the engine to install (sounds)
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Find the published engine
+      id: engine
+      shell: bash
+      run: |
+        channel=$([ "$GITHUB_REF_NAME" = main ] && echo latest || echo trial)
+        for wait in 0 5 20 60; do
+          sleep "$wait"
+          labels=$(docker buildx imagetools inspect "ghcr.io/malvisanochie1/recapsom-engine:$channel" \
+            --format '{{json .Image}}' | jq -c '.config.Labels // {}') && [ -n "$labels" ] && break
+          labels=""
+        done
+        [ -n "$labels" ] || { echo "The engine service did not answer. Run this again in a few minutes."; exit 1; }
+        commit=$(jq -er '."org.opencontainers.image.revision"' <<<"$labels")
+        number=$(jq -er '."org.opencontainers.image.version"' <<<"$labels")
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "Engine $number ($channel)"
+
+    - name: Fetch engine
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: malvisanochie1/Recapsom-core
+        ref: ${{ steps.engine.outputs.commit }}
+        token: ${{ inputs.token }}
+        path: .engine
+        persist-credentials: false
+
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.12"
+
+    - name: Install engine
+      shell: bash
+      env:
+        MEDIA: ${{ inputs.media }}
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        if [ "$MEDIA" = "true" ]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+        fi
+        pip install --quiet --disable-pip-version-check --require-hashes -r .engine/engine/requirements.lock
+        pip install --quiet --disable-pip-version-check --no-deps ./.engine/engine
+        if [ -n "$EXTRA" ]; then pip install --quiet --disable-pip-version-check "./.engine/engine[$EXTRA]"; fi
+        rm -rf .engine

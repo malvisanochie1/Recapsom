@@ -14,6 +14,7 @@ import { AppState, Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { TrialBadge } from '@/components/TrialBadge';
 import { reportProblem } from '@/features/reports/reports.api';
 import { LockGate } from '@/features/security/LockGate';
 import { palette } from '@/theme';
@@ -52,6 +53,7 @@ export default function RootLayout() {
               }}
             />
             <LockGate />
+            <TrialBadge />
           </View>
           <StatusBar style="light" />
         </QueryClientProvider>

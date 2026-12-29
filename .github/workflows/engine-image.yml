@@ -1,10 +1,21 @@
 name: Publish engine image
 
-# Builds the compiled engine that shared studios run and publishes it for them. Only the compiled
-# module goes into the image, never the source.
+# Builds the compiled engine that studios run. A new engine is tested first, gets its own number, and goes only to
+# the trial website. Making a numbered engine the live one is a separate step, and so is going back: give the number
+# of an older engine, or "previous". An engine that fails a test never gets a number, so it can't be made live.
+# These logs are public: they show test names and results, never the engine's source.
 
 on:
   workflow_dispatch:
+    inputs:
+      live:
+        description: Number of the engine everyone should use now, or "previous" (blank builds a new one for the trial)
+        default: ""
+        type: string
+      source:
+        description: Engine branch to build
+        default: main
+        type: string
 
 permissions:
   contents: read
@@ -12,37 +23,115 @@ permissions:
 
 concurrency:
   group: engine-image
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/malvisanochie1/recapsom-engine
 
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  test:
+    if: inputs.live == ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    defaults:
+      run:
+        working-directory: core/engine
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: malvisanochie1/Recapsom-core
+          ref: ${{ inputs.source }}
           token: ${{ secrets.ENGINE_REPO_TOKEN }}
           path: core
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+          persist-credentials: false
+      - id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install the locked versions
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install --quiet --disable-pip-version-check --require-hashes -r requirements-dev.lock
+          pip install --quiet --disable-pip-version-check --no-deps -e .
+      - run: ruff check --output-format=concise src tests && ruff format --check --quiet src tests
+      - name: Test, with one complete recap of a drawn film
+        run: pytest -q --tb=line
+
+  build:
+    needs: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: malvisanochie1/Recapsom-core
+          ref: ${{ needs.test.outputs.commit }}
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          path: core
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        uses: docker/build-push-action@v6
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: core/engine
-          push: true
-          tags: ghcr.io/malvisanochie1/recapsom-engine:latest
-          labels: org.opencontainers.image.source=https://github.com/malvisanochie1/Recapsom
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.run_number }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/malvisanochie1/Recapsom
+            org.opencontainers.image.revision=${{ needs.test.outputs.commit }}
+            org.opencontainers.image.version=${{ github.run_number }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Check the image runs and hides the source
+      - name: Check the finished image
         run: |
-          docker run --rm --entrypoint sh ghcr.io/malvisanochie1/recapsom-engine:latest -c \
+          engine="$IMAGE:$GITHUB_RUN_NUMBER"
+          docker run --rm --entrypoint sh "$engine" -c \
             'test -z "$(find / -path /proc -prune -o -name "*.py" -path "*recapsom*" -print 2>/dev/null)" && echo "no source files"'
-          docker run --rm --entrypoint sh ghcr.io/malvisanochie1/recapsom-engine:latest -c \
-            'ls /usr/local/lib/python3.12/site-packages/recapsom/render/fonts >/dev/null && echo "fonts in place"'
-          docker run --rm ghcr.io/malvisanochie1/recapsom-engine:latest --help > /dev/null && echo "engine starts"
+          docker run --rm --network none "$engine" self-check
+          # The image itself makes a complete recap, not only the source it came from.
+          pip install --quiet --disable-pip-version-check --target tools --require-hashes \
+            -r core/engine/requirements-dev.lock
+          docker run --rm --network none -v "$PWD/core/engine/tests:/tests:ro" -v "$PWD/tools:/tools:ro" \
+            -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python "$engine" -c "
+          import sys
+          sys.path.append('/tools')  # last, so the image's own libraries are the ones under test
+          import pytest
+          tests = ['/tests/test_faces.py', '/tests/test_thumbnail.py', '/tests/test_whole_recap.py']
+          sys.exit(pytest.main(['-q', '--tb=line', '-p', 'no:cacheprovider', '--rootdir=/tests', *tests]))"
+      - name: Publish for the trial
+        run: |
+          docker push --quiet "$IMAGE:$GITHUB_RUN_NUMBER"
+          docker buildx imagetools create --tag "$IMAGE:trial" "$IMAGE:$GITHUB_RUN_NUMBER"
+          echo "## Engine $GITHUB_RUN_NUMBER is on the trial" >> "$GITHUB_STEP_SUMMARY"
+
+  live:
+    if: inputs.live != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      WANTED: ${{ inputs.live }}
+    steps:
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Make it the live engine
+        run: |
+          [[ "$WANTED" =~ ^([0-9]+|previous)$ ]] || { echo "Give an engine number, or previous."; exit 1; }
+          digest() { docker buildx imagetools inspect "$IMAGE:$1" --format '{{.Manifest.Digest}}'; }
+          wanted=$(digest "$WANTED") || { echo "There is no engine $WANTED."; exit 1; }
+          now=$(digest latest)
+          if [ "$wanted" = "$now" ]; then echo "Engine $WANTED is already live."; exit 0; fi
+          docker buildx imagetools create --tag "$IMAGE:previous" "$IMAGE@$now"
+          docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$wanted"
+          echo "## Engine $WANTED is live. The one before it is kept as \"previous\"." >> "$GITHUB_STEP_SUMMARY"

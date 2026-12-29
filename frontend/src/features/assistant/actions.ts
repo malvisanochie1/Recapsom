@@ -45,9 +45,12 @@ async function githubState(id: string, createdAt: number): Promise<string | unde
   if (!repo || !values.githubToken) return undefined;
   const run = await latestRecapRun(values.githubToken, repo, createdAt, id);
   if (run === null) {
-    return Date.now() - createdAt > NO_RUN_GRACE_MS ? 'It didn’t start. Open it and tap Start again.' : undefined;
+    return Date.now() - createdAt > NO_RUN_GRACE_MS
+      ? 'It didn’t start. Open it and tap Start again.'
+      : undefined;
   }
-  if (run.status === 'completed' && run.conclusion !== 'success') return `Stopped. ${explainStop(run.reason ?? '')}`;
+  if (run.status === 'completed' && run.conclusion !== 'success')
+    return `Stopped. ${explainStop(run.reason ?? '')}`;
   if (run.status === 'queued') return 'In line, starting soon';
   if (run.status === 'in_progress') return 'Starting';
   return undefined;
@@ -64,7 +67,11 @@ function recentJobs(): Promise<Recent[]> {
       let status: JobStatus | null = null;
       let problem: string | undefined;
       try {
-        const read = await withTimeout<JobStatus | null | undefined>(fetchStatus(job.id), READ_LIMIT_MS, undefined);
+        const read = await withTimeout<JobStatus | null | undefined>(
+          fetchStatus(job.id),
+          READ_LIMIT_MS,
+          undefined,
+        );
         if (read === undefined) problem = 'storage took too long to answer';
         status = read ?? null;
       } catch (error) {
@@ -73,7 +80,9 @@ function recentJobs(): Promise<Recent[]> {
       const stage = status?.stage;
       const github =
         !stage || stage === 'queued'
-          ? await withTimeout(githubState(job.id, job.createdAt), READ_LIMIT_MS, undefined).catch(() => undefined)
+          ? await withTimeout(githubState(job.id, job.createdAt), READ_LIMIT_MS, undefined).catch(
+              () => undefined,
+            )
           : undefined;
       return { id: job.id, title: job.title, status, github, problem };
     });
@@ -84,7 +93,8 @@ function recentJobs(): Promise<Recent[]> {
 function describe(job: Recent): string {
   if (job.github) return `${job.title}: ${job.github}`;
   const stage = job.status?.stage;
-  if (!stage) return `${job.title}: ${job.problem ? 'couldn’t check right now, try again in a minute' : 'no news yet'}`;
+  if (!stage)
+    return `${job.title}: ${job.problem ? 'couldn’t check right now, try again in a minute' : 'no news yet'}`;
   const part =
     stage === 'making' && job.status?.recap ? ` (recap ${job.status.recap} of ${job.status.of})` : '';
   return `${job.title}: ${STAGE_LABELS[stage]}${part}`;
@@ -96,8 +106,12 @@ async function queueLine(): Promise<string> {
   const values = await loadValues();
   const repo = parseRepo(values.githubRepo ?? '');
   if (!repo || !values.githubToken) return '';
-  const queue = await withTimeout(recapQueue(values.githubToken, repo), READ_LIMIT_MS, null).catch(() => null);
-  return queue ? `Making now: ${queue.running} · Waiting in line: ${queue.waiting} (one runs at a time).` : '';
+  const queue = await withTimeout(recapQueue(values.githubToken, repo), READ_LIMIT_MS, null).catch(
+    () => null,
+  );
+  return queue
+    ? `Making now: ${queue.running} · Waiting in line: ${queue.waiting} (one runs at a time).`
+    : '';
 }
 
 export async function liveState(): Promise<string> {
@@ -183,12 +197,15 @@ export async function act(plan: Plan): Promise<Reply> {
       case 'free_storage':
         // Deleting videos is never done straight from chat: it is confirmed on the Storage card.
         return {
-          text: 'This deletes all finished videos from storage, so download any you want to keep first. Confirm it in Settings, Storage.',
+          text: 'This clears recaps whose videos are already in your Telegram. Videos that are only in your storage are kept unless you pick them too. Confirm it in Settings, Storage.',
           buttons: [{ label: 'Open Storage', route: '/settings' }],
         };
       case 'resume': {
         const stopped = (await recentJobs()).find(
-          (job) => job.status?.stage === 'failed' || job.github?.startsWith('Stopped') || job.github?.startsWith('It didn’t start'),
+          (job) =>
+            job.status?.stage === 'failed' ||
+            job.github?.startsWith('Stopped') ||
+            job.github?.startsWith('It didn’t start'),
         );
         if (!stopped) return { text: 'Nothing has stopped. All your recent recaps are fine.' };
         await resumeJob(stopped.id);

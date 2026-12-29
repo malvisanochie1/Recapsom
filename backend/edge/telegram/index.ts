@@ -763,10 +763,10 @@ async function jobLines(): Promise<string[]> {
     })
     .slice(0, 3);
   if (!jobs.length) return [];
-  const saved =
-    await sql`select job_id, status from public.job_status where job_id in ${sql(
-      jobs.map((j) => j.job_id),
-    )}`;
+  // Only this person's own statuses count: someone can list any recap number as theirs.
+  const saved = await sql`
+    select job_id, status from public.job_status
+    where user_id = ${await accountOf()} and job_id in ${sql(jobs.map((j) => j.job_id))}`;
   const known = new Map(
     saved.map((row) => [String(row.job_id), row.status as JobStatus]),
   );
@@ -1117,7 +1117,7 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
 
 async function freeUpStorage(): Promise<string> {
   await dispatch("free-storage.yml", {});
-  return "Clearing finished videos from storage now (your copies here in Telegram stay). I'll report when it's done, in a few minutes.";
+  return "Clearing recaps whose videos are already in this chat; those stay here. Any that are only in your storage are kept. I'll report when it's done, in a few minutes.";
 }
 
 /** How many recaps the studio is making right now and how many wait their turn, from GitHub itself. */
@@ -1280,7 +1280,8 @@ narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story i
 You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
 below, so just answer); "trending" shows the complete movies gaining the most YouTube views now (Nigeria, India, US, worldwide; 3 or 7 days), \
 use it whenever he asks what's trending or for a movie to recap; "suggest" asks for recent Hollywood releases (web picks); "update" changes the setup being prepared \
-(use settings); "start" starts the prepared recap; "free_storage" deletes finished videos from storage when it is full or he asks (his copies in Telegram stay; \
+(use settings); "start" starts the prepared recap; "free_storage" makes room in storage when it is full or he asks: it clears recaps whose videos were \
+already sent to this chat and keeps any that are only in storage (those can be deleted in the app, Settings, Storage; \
 movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
 (finished recaps are kept, only the rest is redone); "revoice" makes the latest finished recap again in another \
 voice (settings.voice required) keeping the same scripts, so no new writing (about 1.5 to 2 hours); "kit" sends the \

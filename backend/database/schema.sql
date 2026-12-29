@@ -93,19 +93,22 @@ alter table public.bot_history enable row level security;
 revoke all on public.bot_history from anon, authenticated;
 
 -- Live job status, written by the recap jobs with the secret key and read by the app and the bot,
--- so following a job costs no storage reads. Each person reads only the status of their own jobs.
+-- so following a job costs no storage reads. Each status names whose recap it is, and only that person
+-- sees it: a recap's number is not a secret, so knowing one opens nothing.
 create table if not exists public.job_status (
   job_id text primary key check (job_id ~ '^[A-Za-z0-9:._-]{1,120}$'),
   status jsonb not null check (pg_column_size(status) < 65536),
   updated_at timestamptz not null default now()
 );
+alter table public.job_status add column if not exists user_id uuid references auth.users (id) on delete cascade;
+create index if not exists job_status_by_user on public.job_status (user_id);
 alter table public.job_status enable row level security;
 revoke all on public.job_status from anon, authenticated;
 grant select on public.job_status to authenticated;
 drop policy if exists "own job status" on public.job_status;
 create policy "own job status" on public.job_status
   for select to authenticated
-  using (exists (select 1 from public.jobs j where j.id = job_status.job_id and j.user_id = (select auth.uid())));
+  using ((select auth.uid()) = user_id);
 
 -- Problem reports from friends' studios, so the owner sees why a run stopped without asking anyone
 -- for screenshots. A studio proves who it belongs to with a random token the app stores in that
@@ -163,6 +166,25 @@ create table if not exists public.app_owners (
 );
 alter table public.app_owners enable row level security;
 revoke all on public.app_owners from anon, authenticated;
+
+-- Only the owner's studio writes job statuses here, so each one belongs to the owner: to the owner
+-- account that lists the recap, or the first one. What other people list as their recaps never counts.
+create or replace function public.own_job_status() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.user_id is null then
+    select o.user_id into new.user_id
+    from public.app_owners o left join public.jobs j on j.user_id = o.user_id and j.id = new.job_id
+    order by (j.id is not null) desc, o.created_at
+    limit 1;
+  end if;
+  return new;
+end $$;
+drop trigger if exists own_job_status on public.job_status;
+create trigger own_job_status before insert or update on public.job_status
+  for each row execute function public.own_job_status();
+-- Statuses saved before they named anyone get their owner from the same rule.
+update public.job_status set user_id = null where user_id is null;
 
 create table if not exists public.owner_codes (
   user_id uuid primary key references auth.users (id) on delete cascade,

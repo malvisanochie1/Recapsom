@@ -88,8 +88,16 @@ export async function signIn(keys: B2Keys): Promise<B2Session> {
   }
   const detail = `Website storage check, per region: ${answers.join(', ')}`;
   if (refused)
-    throw new StorageOpenError(refused, "Backblaze didn't accept this key. Check it and paste it again.", detail);
-  throw new StorageOpenError(0, 'Your storage couldn’t be opened just now. Tap Start again in a few minutes.', detail);
+    throw new StorageOpenError(
+      refused,
+      "Backblaze didn't accept this key. Check it and paste it again.",
+      detail,
+    );
+  throw new StorageOpenError(
+    0,
+    'Your storage couldn’t be opened just now. Tap Start again in a few minutes.',
+    detail,
+  );
 }
 
 async function send(session: B2Session, name: string, init: RequestInit): Promise<Response> {

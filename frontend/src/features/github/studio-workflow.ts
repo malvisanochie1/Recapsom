@@ -2,9 +2,12 @@
  * The job workflow a shared studio runs. It uses the compiled engine image, so a friend's
  * repository never contains or downloads the engine's source.
  */
-import { SUPABASE_URL } from '@/features/account/config';
+import { SUPABASE_URL, WEB_ORIGIN } from '@/features/account/config';
+import { isTrial } from '@/lib/release';
 
-const WEB_ORIGIN = 'https://recapsom.expo.app';
+const TRIAL_ORIGIN = 'https://recapsom--trial.expo.app';
+// The websites that may open the studio's storage: the live one, and the trial one only for a studio set up there.
+const WEB_ORIGINS = JSON.stringify(isTrial ? [WEB_ORIGIN, TRIAL_ORIGIN] : [WEB_ORIGIN]);
 // Where a stopped run reports itself, so the owner sees why without asking for screenshots.
 const REPORT_URL = SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/report` : '';
 
@@ -23,9 +26,18 @@ const SECRET_NAMES = [
 ];
 
 const SECRET_ENV = SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
-const ENGINE = `docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} ghcr.io/malvisanochie1/recapsom-engine:latest`;
-// Every engine line also goes to a file, so a stop can send its last lines to the owner.
+const ENGINE = `docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} ghcr.io/malvisanochie1/recapsom-engine:${isTrial ? 'trial' : 'latest'}`;
+// Every engine line also goes to a file, so a stop can send its last lines to the owner. With "pipefail" a stopped
+// engine still counts as a stopped run.
 const KEEP_OUTPUT = '2>&1 | tee -a "$RUNNER_TEMP/recapsom.log"';
+
+// A studio's logs can be read by anyone, so the recap's number is blanked out of them.
+const HIDE_JOB_STEP = `      - name: Keep the recap's number private
+        run: |
+          job=$(jq -r .inputs.job "$GITHUB_EVENT_PATH")
+          echo "::add-mask::$job"
+          echo "::add-mask::\${job#*:}"
+`;
 
 /**
  * The last step of every studio job: when the run stopped, it sends the engine's reason and its last
@@ -92,7 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - name: Make recaps
+${HIDE_JOB_STEP}      - name: Make recaps
         env:
 ${SECRET_ENV}
           JOB: \${{ inputs.job }}
@@ -144,12 +156,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Re-render
+${HIDE_JOB_STEP}      - name: Re-render
         env:
 ${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAP: \${{ inputs.recap }}
         run: |
+          set -o pipefail
           ${ENGINE} rerender --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
 ${REPORT_STEP}`;
 
@@ -177,12 +190,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Posting kit
+${HIDE_JOB_STEP}      - name: Posting kit
         env:
 ${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAP: \${{ inputs.recap }}
         run: |
+          set -o pipefail
           ${ENGINE} kit --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
 ${REPORT_STEP}`;
 
@@ -203,15 +217,42 @@ jobs:
         env:
 ${SECRET_ENV}
         run: |
+          set -o pipefail
           ${ENGINE} suggest ${KEEP_OUTPUT}
 ${REPORT_STEP}`;
 
 export const SUGGEST_WORKFLOW_FILE = 'suggest-movies.yml';
 
-const FREE_STORAGE_WORKFLOW = SUGGEST_WORKFLOW.replace('name: Suggest movies', 'name: Free up storage')
-  .replace('  suggest:', '  free:')
-  .replace('- name: Send picks', '- name: Delete finished videos and leftovers')
-  .replace('recapsom-engine:latest suggest', 'recapsom-engine:latest free-storage');
+const FREE_STORAGE_WORKFLOW = `name: Free up storage
+
+on:
+  workflow_dispatch:
+    inputs:
+      everything:
+        description: Also delete videos that are only in storage
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-storage
+  cancel-in-progress: false
+
+jobs:
+  free:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Clear videos already sent to Telegram, and leftovers
+        env:
+${SECRET_ENV}
+          EVERYTHING: \${{ inputs.everything && '--everything' || '' }}
+        run: |
+          set -o pipefail
+          ${ENGINE} free-storage $EVERYTHING ${KEEP_OUTPUT}
+${REPORT_STEP}`;
 
 export const FREE_STORAGE_WORKFLOW_FILE = 'free-storage.yml';
 
@@ -238,7 +279,7 @@ jobs:
           B2_KEY_ID: \${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: \${{ secrets.B2_APP_KEY }}
           B2_BUCKET_NAME: \${{ secrets.B2_BUCKET_NAME }}
-          ORIGIN: ${WEB_ORIGIN}
+          ORIGINS: '${WEB_ORIGINS}'
         run: |
           set -euo pipefail
           # Each stop names its reason in a "recapsom" note, so the app can tell the person what to fix.
@@ -248,7 +289,7 @@ jobs:
           token=$(jq -r .authorizationToken <<<"$auth"); echo "::add-mask::$token"
           api=$(jq -r .apiInfo.storageApi.apiUrl <<<"$auth"); account=$(jq -r .accountId <<<"$auth")
           b2() { curl -sS -H "Authorization: $token" -H "Content-Type: application/json" -d "$2" "$api/b2api/v3/$1"; }
-          cors=$(jq -nc --arg o "$ORIGIN" '[{corsRuleName:"recapsomWebApp",allowedOrigins:[$o],
+          cors=$(jq -nc --argjson o "$ORIGINS" '[{corsRuleName:"recapsomWebApp",allowedOrigins:$o,
             allowedOperations:["s3_get","s3_head","s3_put","s3_post","s3_delete"],allowedHeaders:["*"],
             exposeHeaders:["ETag"],maxAgeSeconds:3600}]')
           keep='[{"fileNamePrefix":"","daysFromHidingToDeleting":1,"daysFromUploadingToHiding":null}]'
