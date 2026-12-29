@@ -340,9 +340,14 @@ async function stopReason(token: string, repo: Repo, runId: number): Promise<str
   return '';
 }
 
-export async function runStudioWorkflow(token: string, repo: Repo, file: string): Promise<void> {
+export async function runStudioWorkflow(
+  token: string,
+  repo: Repo,
+  file: string,
+  inputs: Record<string, string> = {},
+): Promise<void> {
   const since = Date.now() - 5000;
-  await startStudioWorkflow(token, repo, file);
+  await startStudioWorkflow(token, repo, file, inputs);
   const runsUrl = `${API}/repos/${repo.owner}/${repo.name}/actions/workflows/${file}/runs?per_page=3&event=workflow_dispatch`;
   const deadline = Date.now() + 5 * 60 * 1000;
   while (Date.now() < deadline) {

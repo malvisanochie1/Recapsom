@@ -12,9 +12,8 @@ export interface StoredItem {
 export interface StorageUsage {
   used: number;
   limit: number;
-  videos: number;
   updated: number;
-  /** Everything that may be deleted, oldest first. Missing until the studio has listed it once. */
+  /** Everything that may be deleted, oldest first. */
   items?: StoredItem[];
   /** How many of the oldest items make enough room for a new movie and a few recaps. */
   oldest?: number;
@@ -29,12 +28,6 @@ export interface FreeUpPlan {
   until: number;
   /** How many of them exist nowhere else. */
   onlyHere: number;
-}
-
-/** Something asked of the studio: 0 lists what is stored, a moment deletes everything finished by then. */
-export interface Request {
-  at: number;
-  until: number;
 }
 
 const NEARLY_FULL = 0.75;
@@ -63,13 +56,6 @@ export function planFreeUp(usage: StorageUsage | null | undefined, amount: Amoun
     until: newest.made,
     onlyHere: items.filter((item) => !item.inTelegram).length,
   };
-}
-
-/** Whether storage shows the studio did what was asked. It measures before it deletes, so a new measure alone isn't
- *  proof of a clean-up: what was approved must be gone. */
-export function isAnswered(request: Request, usage: StorageUsage | null | undefined): boolean {
-  if (!usage?.items || usage.updated * 1000 < request.at) return false;
-  return request.until === 0 || !usage.items.some((item) => item.made <= request.until);
 }
 
 export function describeItem(item: StoredItem): string {

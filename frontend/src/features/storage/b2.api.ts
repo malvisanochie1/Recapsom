@@ -1,5 +1,6 @@
 import { requestJson, ServiceError } from '@/lib/http';
 
+import type { StoredFile } from './contents';
 import { attachment } from './disposition';
 import { sha1Hex } from './sha1';
 
@@ -101,6 +102,31 @@ export async function writeJson(session: B2Session, name: string, data: unknown)
     },
     body,
   });
+}
+
+/** Every file in storage. */
+export async function listFiles(session: B2Session): Promise<StoredFile[]> {
+  const files: StoredFile[] = [];
+  let startFileName: string | null = null;
+  do {
+    const page: {
+      files: { fileName: string; contentLength: number; uploadTimestamp: number }[];
+      nextFileName: string | null;
+    } = await call(session, 'b2_list_file_names', {
+      bucketId: session.bucketId,
+      maxFileCount: 10_000,
+      ...(startFileName ? { startFileName } : {}),
+    });
+    for (const file of page.files) {
+      files.push({
+        name: file.fileName,
+        size: file.contentLength,
+        at: Math.floor(file.uploadTimestamp / 1000),
+      });
+    }
+    startFileName = page.nextFileName;
+  } while (startFileName);
+  return files;
 }
 
 /** A short-lived key that opens every file under `prefix`, for showing private images. */

@@ -41,13 +41,11 @@ export function StorageCard() {
             : 'Finished videos are kept here for the watch link and zoom edits.'}
         </Text>
       ) : null}
-      {step === 'listing' ? (
-        <Text className="text-sm">Looking at what is stored. This takes about a minute.</Text>
-      ) : null}
+      {step === 'looking' ? <Text className="text-sm">Looking at what is stored…</Text> : null}
       {message ? (
         <Text className={message.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{message.text}</Text>
       ) : null}
-      {step === 'closed' || step === 'listing' ? (
+      {step === 'closed' || step === 'looking' ? (
         <Button label="Free up storage" icon={Trash2} variant="secondary" onPress={open} loading={isBusy} />
       ) : null}
       {step === 'choosing' ? <Choices usage={usage} onChoose={choose} onClose={close} /> : null}

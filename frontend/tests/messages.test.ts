@@ -7,7 +7,6 @@ import { explainStop } from '@/features/jobs/stop-reason';
 import { errorMessage, requestJson } from '@/lib/http';
 import {
   describeItem,
-  isAnswered,
   planFreeUp,
   warnBeforeDelete,
   type StorageUsage,
@@ -26,7 +25,6 @@ const item = (title: string, made: number, extra: Partial<StoredItem> = {}): Sto
 const stored: StorageUsage = {
   used: 8e9,
   limit: 10e9,
-  videos: 8e9,
   updated: 100,
   oldest: 2,
   items: [
@@ -65,14 +63,6 @@ describe('what "Free up storage" says before it deletes anything', () => {
     expect(describeItem(item('Kyle', 1_798_000_000, { isMovie: true }))).toContain(
       'Kyle, the movie you uploaded',
     );
-  });
-
-  it('says done only when what was approved is really gone', () => {
-    const asked = { at: 50_000, until: 20 };
-    expect(isAnswered(asked, stored)).toBe(false);
-    expect(isAnswered(asked, { ...stored, items: stored.items!.slice(2) })).toBe(true);
-    expect(isAnswered({ at: 50_000, until: 0 }, stored)).toBe(true);
-    expect(isAnswered({ at: 200_000, until: 0 }, stored)).toBe(false);
   });
 });
 

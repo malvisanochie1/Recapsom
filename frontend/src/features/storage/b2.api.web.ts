@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch';
 
 import { ServiceError, storageFull } from '@/lib/http';
 
+import type { StoredFile } from './contents';
 import { attachment } from './disposition';
 
 /**
@@ -152,6 +153,30 @@ export async function signedFileUrls(
       return signed.url;
     }),
   );
+}
+
+/** Every file in storage. Backblaze lists a thousand at a time here. */
+export async function listFiles(session: B2Session): Promise<StoredFile[]> {
+  const files: StoredFile[] = [];
+  let next = '';
+  do {
+    const page = next ? `&continuation-token=${encodeURIComponent(next)}` : '';
+    const response = await session.client.fetch(`${session.bucketUrl}?list-type=2&max-keys=1000${page}`, {
+      cache: 'no-store',
+    });
+    if (!response.ok)
+      throw new ServiceError(SERVICE, response.status, 'Your storage could not be read just now.');
+    const xml = await response.text();
+    for (const [, entry = ''] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+      files.push({
+        name: xmlValues(entry, 'Key')[0] ?? '',
+        size: Number(xmlValues(entry, 'Size')[0] ?? 0),
+        at: Math.floor(Date.parse(xmlValues(entry, 'LastModified')[0] ?? '') / 1000),
+      });
+    }
+    next = xmlValues(xml, 'NextContinuationToken')[0] ?? '';
+  } while (next);
+  return files;
 }
 
 /** Reads an S3 XML listing; values are plain keys and ids, so simple tag matching is enough. */
