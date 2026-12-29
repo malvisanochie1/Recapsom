@@ -15,6 +15,10 @@ import postgres from "npm:postgres@3.4.5";
 
 const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
 
+// The trial's own copy of this function is deployed with this turned on, so its links open the trial website.
+const IS_TRIAL = false;
+const APP = IS_TRIAL ? "https://recapsom--trial.expo.app" : "https://recapsom.expo.app";
+
 const OWNER_WEBHOOK_SECRET = env("WEBHOOK_SECRET");
 // The voice samples and the shared trending lists live with the owner, for every studio.
 const OWNER_REPO = env("GITHUB_REPO");
@@ -31,6 +35,8 @@ interface Studio {
   b2KeyId: string;
   b2AppKey: string;
   b2Bucket: string;
+  /** Whether movies can come in from this chat, and full videos go out to it. */
+  hasTelegramId: boolean;
 }
 
 const current = new AsyncLocalStorage<Studio>();
@@ -54,6 +60,7 @@ const OWNER_STUDIO: Studio = {
   b2KeyId: env("B2_KEY_ID"),
   b2AppKey: env("B2_APP_KEY"),
   b2Bucket: env("B2_BUCKET_NAME"),
+  hasTelegramId: true,
 };
 
 const sql = postgres(env("SUPABASE_DB_URL"), {
@@ -103,8 +110,14 @@ function voicesFor(
     ([, v]) => v.language === (language ?? "en") || v.language === null,
   );
 }
-const RECAPS = [2, 3, 4];
+const RECAPS = [1, 2, 3, 4];
 const MINUTES = [10, 12, 15, 20, 25, 30];
+
+/** The most recaps of this length one run can finish. Same rule as the app (features/jobs/run-time.ts): about 65
+ *  minutes to watch a new movie, then about 15 minutes plus 3.2 for every minute of recap, within 330 in all. */
+function mostRecaps(minutes: number): number {
+  return Math.min(5, Math.floor((330 - 65) / (15 + 3.2 * minutes)));
+}
 const SPEEDS = [1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2.0];
 const MAX_FILE_BYTES = 4 * 1024 ** 3;
 const VIDEO_EXTENSIONS = /\.(mp4|mkv|mov|m4v|avi|webm|mpe?g|ts)$/i;
@@ -335,10 +348,18 @@ function cleanName(fileName: string): string {
     .slice(0, 80);
 }
 
+/** What to do about a movie sent here when the studio can't fetch it from Telegram yet. */
+const NEEDS_TELEGRAM_ID =
+  "I can't take movies from this chat yet. For that your studio needs your own free Telegram ID, once: it takes about " +
+  `3 minutes, and the app shows each step.\n${APP}/setup?step=telegramId\n\n` +
+  `Until then, upload the movie in the app (${APP}/new) or send me a link to it.`;
+
 async function askNext(draft: Draft): Promise<void> {
   if (!draft.source) {
     await say(
-      "Send me the movie (as a file, up to 2 GB) or a link to it. Add a note if you like.",
+      studio().hasTelegramId
+        ? "Send me the movie (as a file, up to 2 GB) or a link to it. Add a note if you like."
+        : "Send me a link to the movie. Add a note if you like.",
     );
     return;
   }
@@ -362,9 +383,18 @@ async function askNext(draft: Draft): Promise<void> {
     );
     return;
   }
-  if (!draft.recaps) {
-    await say("How many recaps?", [
-      RECAPS.map((n) => ({ text: String(n), callback_data: `recaps:${n}` })),
+  const most = draft.minutes ? mostRecaps(draft.minutes) : 5;
+  const tooMany = (draft.recaps ?? 0) > most;
+  if (!draft.recaps || tooMany) {
+    if (tooMany) {
+      delete draft.recaps;
+      await saveDraft(draft);
+    }
+    const why = tooMany
+      ? `At ${draft.minutes} minutes each, one run can finish ${most} ${most === 1 ? "recap" : "recaps"} at most. `
+      : "";
+    await say(`${why}How many recaps?`, [
+      RECAPS.filter((n) => n <= most).map((n) => ({ text: String(n), callback_data: `recaps:${n}` })),
     ]);
     return;
   }
@@ -372,7 +402,7 @@ async function askNext(draft: Draft): Promise<void> {
     await say(
       "How long should each recap be?",
       rows(
-        MINUTES.map((n) => ({
+        MINUTES.filter((n) => (draft.recaps ?? 1) <= mostRecaps(n)).map((n) => ({
           text: `${n} min`,
           callback_data: `minutes:${n}`,
         })),
@@ -447,7 +477,7 @@ function summary(draft: Draft): string {
     "Ready to start:",
     `🎬 ${draft.title}`,
     `📼 From ${source}`,
-    `🔢 ${draft.recaps} recaps, ${draft.minutes} min each (plus tall and 3-minute versions)`,
+    `🔢 ${draft.recaps} ${draft.recaps === 1 ? "recap" : "recaps"}, ${draft.minutes} min each (plus tall and 3-minute versions)`,
     `🌍 ${LANGUAGES[draft.language ?? "en"]}${
       draft.captions && draft.captions !== (draft.language ?? "en")
         ? `, captions in ${LANGUAGES[draft.captions]?.slice(5)}`
@@ -494,6 +524,7 @@ async function storageAuthWith(keys: Pick<Studio, "b2KeyId" | "b2AppKey">): Prom
       signal: AbortSignal.timeout(15_000),
     },
   );
+  if (response.status === 401) throw new KeyRefused("Backblaze", "backblaze");
   if (!response.ok)
     throw new Error(`storage sign-in refused (${response.status})`);
   return await response.json();
@@ -561,6 +592,27 @@ async function storeJson(files: Record<string, unknown>): Promise<void> {
 
 class StudioOutdated extends Error {}
 
+/** A service said no to one of the person's own keys. Only its own answer counts: anything else is never a key. */
+class KeyRefused extends Error {
+  constructor(
+    readonly service: "Backblaze" | "GitHub",
+    readonly step: "backblaze" | "github",
+  ) {
+    super(`${service} refused the key`);
+  }
+}
+
+/** The way out of a problem, in words that are true for it. */
+function wayOut(error: unknown): string {
+  if (error instanceof StudioOutdated) {
+    return `Your studio needs a small update first. Open the app once, then ask me again.\n${APP}`;
+  }
+  if (error instanceof KeyRefused) {
+    return `${error.service} no longer accepts your key. Add a new one here, then ask me again:\n${APP}/setup?step=${error.step}`;
+  }
+  return "Something went wrong on my side, not with your keys. Try again in a few minutes.";
+}
+
 async function dispatch(
   workflow: string,
   inputs: Record<string, string>,
@@ -581,6 +633,7 @@ async function dispatch(
   );
   // GitHub answers 422 when the studio's own copy of the job is older than what it is asked to do.
   if (response.status === 422) throw new StudioOutdated();
+  if (response.status === 401) throw new KeyRefused("GitHub", "github");
   if (!response.ok)
     throw new Error(`GitHub refused to start ${workflow} (${response.status})`);
 }
@@ -681,7 +734,11 @@ interface JobStatus {
     title: string;
     link: string;
     kit?: Record<string, unknown>;
+    /** When its videos were deleted, a week after they were finished. */
+    deletedAt?: number;
   }[];
+  /** The movie it was made from is no longer stored. */
+  movieDeleted?: boolean;
 }
 
 function ago(seconds: number): string {
@@ -740,6 +797,7 @@ function describe(
   const progress = `about ${percent(status)}% done`;
   switch (status.stage) {
     case "queued":
+      return `🎬 ${title}: waiting for its turn (sent ${since}).`;
     case "starting":
       return `🎬 ${title}: getting the movie ready, ${progress} (started ${since}).`;
     case "studying":
@@ -750,8 +808,12 @@ function describe(
         (status.step ? `, ${status.step}` : "") +
         `, ${progress}. ${ready} ready so far (started ${since}).`
       );
-    case "done":
-      return `✅ ${title}: done, ${ready} recaps. The videos are in this chat.`;
+    case "done": {
+      const count = `${ready} ${ready === 1 ? "recap" : "recaps"}`;
+      const isGone = ready > 0 && (status.results ?? []).every((result) => result.deletedAt);
+      if (isGone) return `✅ ${title}: done, ${count}. The videos were deleted after a week; the titles and texts are in the app.`;
+      return `✅ ${title}: done, ${count}. ${studio().hasTelegramId ? "The videos are in this chat." : `Download them in the app: ${APP}`}`;
+    }
     case "failed":
       return `⚠️ ${title}: stopped${status.reason ? ` (${status.reason})` : ""}.`;
     default:
@@ -795,7 +857,6 @@ async function jobLines(): Promise<string[]> {
   );
 }
 
-/** Starts the most recent unfinished job again; it skips recaps already delivered and reuses saved scripts. */
 /** The latest finished recap, voiced again in another voice with the same scripts: no new writing. */
 async function revoiceLatest(voice: string | undefined): Promise<string> {
   if (!voice || !(voice in VOICES) || voice === "mix") {
@@ -809,6 +870,7 @@ async function revoiceLatest(voice: string | undefined): Promise<string> {
       `jobs/${job.job_id}/status.json`,
     );
     if (status?.stage !== "done") continue;
+    if (status.movieDeleted) return movieIsGone(job.title);
     const spec = await readJson<{
       recaps: number;
       minutes: number;
@@ -833,6 +895,11 @@ async function revoiceLatest(voice: string | undefined): Promise<string> {
     return `Making ${job.title} again in ${VOICES[voice]?.label}'s voice, with the same scripts. It takes about 1.5 to 2 hours; the new videos arrive here.`;
   }
   return "I couldn't find a finished recap to change yet.";
+}
+
+/** The movie went a week after its recap was finished, so it has to be sent again first. */
+function movieIsGone(title: string): string {
+  return `${title}'s movie was deleted a week after its recap was finished. Open the recap in the app and tap Make it again: it only asks for the movie, everything else is kept.\n${APP}`;
 }
 
 const normal = (text: string) =>
@@ -905,6 +972,7 @@ async function postingKit(title: string | undefined): Promise<string> {
     : "I couldn't find a finished recap yet.";
 }
 
+/** Starts the most recent unfinished job again; it skips recaps already delivered and reuses saved scripts. */
 async function resumeLatest(): Promise<string> {
   const rows = await recentJobs(10);
   const seen = new Set<string>();
@@ -914,13 +982,15 @@ async function resumeLatest(): Promise<string> {
     seen.add(key);
     return true;
   });
-  const auth = await storageAuth();
+  const [auth, open] = await Promise.all([storageAuth(), openRuns().catch((): StudioRun[] => [])]);
   for (const job of jobs) {
     const status = await readJson<JobStatus>(
       auth,
       `jobs/${job.job_id}/status.json`,
     );
     if (status?.stage === "done") continue;
+    const own = open.find((run) => run.display_title?.includes(job.job_id));
+    if (own && own.status !== "in_progress") return `${job.title} is already in line and starts by itself.`;
     const isRunning =
       status &&
       status.stage !== "failed" &&
@@ -1074,12 +1144,7 @@ function saidAmount(text: string): Amount | undefined {
 }
 
 // Same rules as the app's credits (frontend/src/features/usage/credits.ts), so both always agree.
-const GUESSED_LIMITS: Record<string, number> = { flash: 20, "flash-lite": 500 };
-const GUESSED_PER_RECAP: Record<string, number> = {
-  flash: 6,
-  "flash-lite": 60,
-};
-const GUESSED_RECAP_BYTES = 0.8e9;
+const FREE_LIMITS: Record<string, number> = { flash: 20, "flash-lite": 500 };
 const FREE_STORAGE = 10e9;
 const USABLE_SHARE = 0.95;
 
@@ -1105,14 +1170,16 @@ async function creditsLine(): Promise<string> {
     readJson<CreditMeter>(auth, "usage/meter.json").catch(() => null),
     readJson<StorageUsage>(auth, "storage/usage.json").catch(() => null),
   ]);
+  const perRecap = meter?.perRecap ?? {};
+  // What a recap really uses is measured on the first one; before that any number would be a guess.
+  if (!Object.keys(perRecap).length || !meter?.recapBytes) {
+    return "📊 Not measured yet. After your first recap I can say exactly how many more fit in a day.";
+  }
   const now = new Date();
-  const isToday = meter?.day === pacificDay(now);
-  const used = isToday ? (meter?.used ?? {}) : {};
-  const made = isToday ? (meter?.recapsToday ?? 0) : 0;
-  const perRecap = Object.keys(meter?.perRecap ?? {}).length
-    ? meter!.perRecap!
-    : GUESSED_PER_RECAP;
-  const limits = { ...GUESSED_LIMITS, ...(meter?.limits ?? {}) };
+  const isToday = meter.day === pacificDay(now);
+  const used = isToday ? (meter.used ?? {}) : {};
+  const made = isToday ? (meter.recapsToday ?? 0) : 0;
+  const limits = { ...FREE_LIMITS, ...(meter.limits ?? {}) };
   const allowance = Math.min(
     ...Object.entries(perRecap)
       .filter(([, need]) => need > 0)
@@ -1122,7 +1189,7 @@ async function creditsLine(): Promise<string> {
   );
   const storage = Math.floor(
     ((usage?.limit ?? FREE_STORAGE) * USABLE_SHARE - (usage?.used ?? 0)) /
-      (meter?.recapBytes || GUESSED_RECAP_BYTES),
+      meter.recapBytes,
   );
   const left = Math.max(0, Math.min(allowance, storage));
   const percent = made + left ? Math.round((made / (made + left)) * 100) : 100;
@@ -1241,25 +1308,33 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
   });
 }
 
-/** How many recaps the studio is making right now and how many wait their turn, from GitHub itself. */
-async function queueLine(): Promise<string> {
-  const count = async (state: "in_progress" | "queued"): Promise<number> => {
-    const response = await fetch(
-      `https://api.github.com/repos/${studio().githubRepo}/actions/workflows/recap.yml/runs?status=${state}&per_page=1`,
-      {
-        headers: {
-          Authorization: `Bearer ${studio().githubToken}`,
-          Accept: "application/vnd.github+json",
-          "User-Agent": "recapsom-bot",
-        },
-        signal: AbortSignal.timeout(10_000),
+interface StudioRun {
+  status: string;
+  display_title?: string;
+}
+
+/** The recaps the studio is making or has in line right now, from GitHub itself. */
+async function openRuns(): Promise<StudioRun[]> {
+  const response = await fetch(
+    `https://api.github.com/repos/${studio().githubRepo}/actions/workflows/recap.yml/runs?per_page=50`,
+    {
+      headers: {
+        Authorization: `Bearer ${studio().githubToken}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "recapsom-bot",
       },
-    );
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    return ((await response.json()) as { total_count?: number }).total_count ?? 0;
-  };
-  const [running, waiting] = await Promise.all([count("in_progress"), count("queued")]);
-  return `⚙️ Making now: ${running} · Waiting in line: ${waiting} (one runs at a time).`;
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+  const { workflow_runs: runs = [] } = (await response.json()) as { workflow_runs?: StudioRun[] };
+  return runs.filter((run) => run.status !== "completed");
+}
+
+async function queueLine(): Promise<string> {
+  const runs = await openRuns();
+  const running = runs.filter((run) => run.status === "in_progress").length;
+  return `⚙️ Making now: ${running} · Waiting in line: ${runs.length - running} (one runs at a time).`;
 }
 
 async function sendStatus(): Promise<void> {
@@ -1382,12 +1457,14 @@ interface Plan {
 const BRAIN = `You are the Recapsom assistant inside the user's own Telegram chat. Recapsom is their personal studio that \
 turns a movie into lesson-driven recap videos and posts nothing by itself.
 
-What Recapsom does: the user sends a movie file (up to 2 GB) or a link, or "public domain: <name>" for a free \
+What Recapsom does: the user sends a movie file (up to 2 GB, once they have added their Telegram ID in the app) or a link, or "public domain: <name>" for a free \
 public-domain film. A cloud job then watches the whole movie (about 20 to 40 minutes), finds deep life lessons, \
 and makes each recap (about 30 to 60 minutes each): a full wide video for YouTube and Facebook, the same in \
 tall format for TikTok and Instagram, and a complete 3-minute tall version. Narration follows the story in film \
 order with the footage always showing what is said, short real dialogue clips, camera moves on every cut, and \
-sparse sound effects. Finished videos and a private 7-day watch link arrive in this chat.
+sparse sound effects. A private watch link arrives in this chat, and so do the full videos when the user has added \
+their Telegram ID (otherwise they download them in the app). Videos and uploaded movies are deleted 7 days after the \
+recap is finished, so they should be downloaded before then; titles, descriptions, tags and captions stay.
 
 Settings: recaps per movie 1 to 5 (usual 3); length per recap 3 to 30 minutes (default 10; the chosen length is \
 the final length); voices: andrew (starts at 1.4x), brian (1.3x), christopher (1.5x), guy (1.4x), steffan \
@@ -1450,6 +1527,7 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     space,
     `Credits (how many more recaps fit today; give exactly this when asked how many he can make): ${credits}`,
     `Latest recaps (from this chat or the app):\n${lines.length ? lines.join("\n") : "none yet"}`,
+    `Can take movie files from this chat: ${studio().hasTelegramId ? "yes" : "no, their Telegram ID is not added yet (the app has the step); a link works"}`,
     `Setup being prepared: ${draft.source ? summary(draft) : "none"}`,
     draft.source
       ? `Still missing: ${missing(draft).join(", ") || "nothing, ready to start"}`
@@ -1533,7 +1611,7 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
       await clearDraft();
       return;
     case "help":
-      if (!plan.reply) await say(HELP);
+      if (!plan.reply) await say(help());
       break;
     case "start":
       if (draft.source && !missing(draft).length) {
@@ -1559,8 +1637,10 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
 
 // ---------- Messages ----------
 
-const HELP = [
-  "Send me a movie (as a file, up to 2 GB) or a link to it, with a note in your own words, like:",
+const help = (): string => [
+  studio().hasTelegramId
+    ? "Send me a movie (as a file, up to 2 GB) or a link to it, with a note in your own words, like:"
+    : "Send me a link to a movie, with a note in your own words, like:",
   "“3 recaps, 15 minutes, Ryan at 1.5x, focus on the betrayal”.",
   "I'll ask with buttons for anything you leave out, then start it.",
   "",
@@ -1568,13 +1648,14 @@ const HELP = [
   "/status – how your recaps are doing, what's making now and what's in line · /resume – continue one that stopped",
   "/trending – movies gaining the most views now · /voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
   "/suggest – movie ideas · /cancel – drop the current setup",
+  ...(studio().hasTelegramId ? [] : ["", `To send me the movie file itself, add your Telegram ID once: ${APP}/setup?step=telegramId`]),
 ].join("\n");
 
 async function onMessage(message: Message): Promise<void> {
   const text = String(message.text ?? message.caption ?? "").trim();
   const file = message.video ?? message.document;
 
-  if (/^\/(start|help)\b/i.test(text)) return say(HELP);
+  if (/^\/(start|help)\b/i.test(text)) return say(help());
   if (/^\/cancel\b/i.test(text)) {
     await clearDraft();
     return say("Dropped. Send a movie whenever you're ready.");
@@ -1611,6 +1692,7 @@ async function onMessage(message: Message): Promise<void> {
       return say(
         "That doesn't look like a video file. Send the movie as an MP4, MKV, MOV or similar.",
       );
+    if (!studio().hasTelegramId) return say(NEEDS_TELEGRAM_ID);
     const size = Number(file.file_size ?? 0);
     if (size > MAX_FILE_BYTES)
       return say(
@@ -1687,7 +1769,7 @@ async function onMessage(message: Message): Promise<void> {
   // The assistant is unreachable: fall back to simple rules.
   if (ASKS_FOR_STATUS.test(text) || (isQuestion(text) && !draft.source))
     return sendStatus();
-  if (!draft.source) return say(HELP);
+  if (!draft.source) return say(help());
   if (isQuestion(text)) return askNext(draft);
   draft = merge(draft, await readNote(text), text);
   await saveDraft(draft);
@@ -1719,7 +1801,7 @@ async function onButton(query: ButtonPress): Promise<void> {
       draft.language,
     );
   }
-  if (!draft.source) return say(HELP);
+  if (!draft.source) return say(help());
   if (key === "start") {
     try {
       await startJob(draft);
@@ -1733,10 +1815,9 @@ async function onButton(query: ButtonPress): Promise<void> {
       console.log(
         `start failed: ${error instanceof Error ? error.message : "unknown"}`,
       );
-      await say(
-        "I couldn't start it. Check that the studio keys are still valid, then tap Start again.",
-        [[{ text: "Start ▶️", callback_data: "start" }]],
-      );
+      await say(`I couldn't start it. ${wayOut(error)}\n\nYour setup is kept: tap Start again after that.`, [
+        [{ text: "Start ▶️", callback_data: "start" }],
+      ]);
     }
     return;
   }
@@ -1813,11 +1894,10 @@ async function sealingKey(): Promise<CryptoKey> {
   );
 }
 
-/** The linked studio whose bot was given this secret, with its keys opened, or null. */
-async function linkedStudio(secret: string): Promise<Studio | null> {
-  if (!/^[0-9a-f]{64}$/.test(secret)) return null;
+/** The linked studio with this secret, by its SHA-256, with its keys opened, or null. */
+async function linkedStudio(secretHash: string): Promise<Studio | null> {
   const [row] = await sql<{ user_id: string; chat_id: string; sealed: string }[]>`
-    select user_id, chat_id, sealed from public.bot_studios where secret_hash = ${await sha256(secret)}`;
+    select user_id, chat_id, sealed from public.bot_studios where secret_hash = ${secretHash}`;
   if (!row) return null;
   const bytes = Uint8Array.from(atob(row.sealed), (c) => c.charCodeAt(0));
   const opened = await crypto.subtle.decrypt(
@@ -1826,7 +1906,16 @@ async function linkedStudio(secret: string): Promise<Studio | null> {
     bytes.slice(12),
   );
   const keys = JSON.parse(new TextDecoder().decode(opened)) as Omit<Studio, "isOwner" | "userId" | "chatId">;
-  return { ...keys, isOwner: false, userId: row.user_id, chatId: row.chat_id };
+  // Studios linked before Telegram IDs could be added don't say; none of them has one.
+  const hasTelegramId = keys.hasTelegramId === true;
+  return { ...keys, hasTelegramId, isOwner: false, userId: row.user_id, chatId: row.chat_id };
+}
+
+/** The studio an update belongs to. The owner's bot works in the studio the owner's app linked, like everyone's. */
+async function studioFor(secret: string): Promise<Studio | null> {
+  if (!sameText(secret, OWNER_WEBHOOK_SECRET)) return await linkedStudio(await sha256(secret));
+  const linked = await linkedStudio(await sha256(`owner:${OWNER_STUDIO.botToken}`));
+  return linked ? { ...linked, isOwner: true } : OWNER_STUDIO;
 }
 
 Deno.serve(async (request) => {
@@ -1836,7 +1925,7 @@ Deno.serve(async (request) => {
   const secret = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
   let owner: Studio | null = null;
   try {
-    owner = sameText(secret, OWNER_WEBHOOK_SECRET) ? OWNER_STUDIO : await linkedStudio(secret);
+    owner = await studioFor(secret);
   } catch (error) {
     console.log(`studio lookup failed: ${error instanceof Error ? error.name : "unknown"}`);
     return new Response("ok");
@@ -1859,11 +1948,7 @@ Deno.serve(async (request) => {
           else if (message) await onMessage(message);
         } catch (error) {
           // Silence would leave the person waiting for an answer that never comes.
-          await say(
-            error instanceof StudioOutdated
-              ? "Your studio needs a small update first. Open the Recapsom app once, then ask me again."
-              : "Something went wrong on my side, not yours. Try again in a few minutes.",
-          );
+          await say(wayOut(error));
           throw error;
         }
       });

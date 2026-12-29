@@ -18,6 +18,7 @@ permissions:
 concurrency:
   group: kit
   cancel-in-progress: false
+  queue: max
 
 jobs:
   kit:
@@ -53,7 +54,6 @@ jobs:
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
           B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
@@ -61,8 +61,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          RECAPSOM_DOOR_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/door
+          RECAPSOM_REPORT_TOKEN: ${{ secrets.RECAPSOM_REPORT_TOKEN }}
           RECAPSOM_WORK: ${{ runner.temp }}/recapsom
           JOB: ${{ inputs.job }}
           RECAP: ${{ inputs.recap }}

@@ -87,7 +87,7 @@ describe("making room from Telegram", () => {
 
   it("says what to do when the studio is older than the bot", async () => {
     bot.isStudioOutdated = true;
-    expect((await bot.tap("free:go:1797000002")).at(-1)?.text).toContain("Open the Recapsom app once");
+    expect((await bot.tap("free:go:1797000002")).at(-1)?.text).toContain("Open the app once");
   });
 
   it("leaves other messages alone", async () => {

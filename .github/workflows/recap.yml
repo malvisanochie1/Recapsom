@@ -44,6 +44,7 @@ permissions:
 concurrency:
   group: recap
   cancel-in-progress: false
+  queue: max
 
 jobs:
   recap:
@@ -73,19 +74,11 @@ jobs:
         working-directory: backend
         run: npm ci --silent
 
-      - name: Keep the sound effects between jobs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/recapsom-sounds
-          key: recapsom-sounds-v1
-
       - name: Make recaps
         working-directory: backend
         env:
-          RECAPSOM_SOUNDS_CACHE: ~/.cache/recapsom-sounds
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
           B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
@@ -93,8 +86,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          RECAPSOM_DOOR_URL: ${{ secrets.SUPABASE_URL }}/functions/v1/door
+          RECAPSOM_REPORT_TOKEN: ${{ secrets.RECAPSOM_REPORT_TOKEN }}
           RECAPSOM_WORK: ${{ runner.temp }}/recapsom
           JOB: ${{ inputs.job }}
           RECAPS: ${{ inputs.recaps }}

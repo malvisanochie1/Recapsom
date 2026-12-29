@@ -20,7 +20,7 @@ describe("the jobs that build and publish Recapsom", () => {
     }
     expect(text).not.toMatch(/runs-on: \S+-latest|eas-version: latest/);
     for (const [install] of text.matchAll(/pip install .*/g)) {
-      expect(install).toMatch(/--require-hashes|--no-deps|==|\[\$EXTRA\]/);
+      expect(install).toMatch(/--require-hashes|--no-deps|==/);
     }
   });
 
@@ -40,6 +40,20 @@ describe("the jobs that build and publish Recapsom", () => {
     ["telegram-bot.yml", "setup"],
   ])("%s changes what people use from main only", (file, name) => {
     expect(job(file, name)).toContain("if: github.ref == 'refs/heads/main'");
+  });
+
+  it("puts only the trial's own copies next to the live server from a release branch", () => {
+    const trial = job("telegram-bot.yml", "trial");
+    expect(trial).toMatch(/needs: tests/);
+    expect(trial).toContain("startsWith(github.ref, 'refs/heads/release-')");
+    expect(trial).toContain("telegram-setup -- --trial");
+    expect(trial).not.toMatch(/database|BOT_TOKEN|B2_|secrets\.TELEGRAM/);
+  });
+
+  it("never hands the database's own key to a recap", () => {
+    for (const { name, text } of files) {
+      if (/recapsom (run|rerender|kit|free-storage|tidy)|run recap/.test(text)) expect(text, name).not.toContain("SUPABASE_SECRET_KEY");
+    }
   });
 
   it("publishes any other branch to the trial website, never the live one", () => {

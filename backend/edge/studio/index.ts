@@ -13,7 +13,9 @@ import postgres from "npm:postgres@3.4.5";
 const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
 
 const sql = postgres(env("SUPABASE_DB_URL"), { prepare: false, max: 1, idle_timeout: 5 });
-const BOT_URL = `${env("SUPABASE_URL")}/functions/v1/telegram`;
+// The trial's own copy of this function is deployed with this turned on, and points bots at the trial's bot brain.
+const IS_TRIAL = false;
+const BOT_URL = `${env("SUPABASE_URL")}/functions/v1/${IS_TRIAL ? "telegram-trial" : "telegram"}`;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -124,6 +126,8 @@ interface LinkedKeys {
   b2KeyId: string;
   b2AppKey: string;
   b2Bucket: string;
+  /** Whether the studio can take movies from the chat and send full videos to it. The ID itself is never sent here. */
+  hasTelegramId: boolean;
 }
 
 function text(value: unknown, pattern: RegExp, what: string): string {
@@ -141,10 +145,17 @@ async function link(userId: string, body: Record<string, unknown>): Promise<Resp
     b2KeyId: text(body.b2KeyId, /^[A-Za-z0-9]{10,40}$/, "Backblaze key ID"),
     b2AppKey: text(body.b2AppKey, /^[A-Za-z0-9/+=_-]{20,80}$/, "Backblaze key"),
     b2Bucket: text(body.b2Bucket, /^[A-Za-z0-9-]{6,63}$/, "storage name"),
+    hasTelegramId: body.hasTelegramId === true,
   };
   const chatId = text(body.chatId, /^-?\d{1,20}$/, "Telegram chat");
-  // The owner's own bot already runs on the owner's settings; linking it here would take its webhook over.
-  if (keys.botToken === env("BOT_TOKEN")) return reply({ ok: true, owner: true });
+  if (keys.botToken === env("BOT_TOKEN")) {
+    // The owner's bot already answers here with the server's own secret, so Telegram is not pointed anywhere new. Its
+    // keys are linked like everyone else's: what the app and the bot start then runs in the same studio.
+    const mark = await sha256(`owner:${keys.botToken}`);
+    await sql`delete from public.bot_studios where secret_hash = ${mark} and user_id <> ${userId}`;
+    await save(userId, chatId, mark, keys);
+    return reply({ ok: true, owner: true });
+  }
 
   const [existing] = await sql<{ sealed: string; chat_id: string }[]>`
     select sealed, chat_id from public.bot_studios where user_id = ${userId}`;
@@ -164,19 +175,23 @@ async function link(userId: string, body: Record<string, unknown>): Promise<Resp
     max_connections: 5,
   });
   await bot(keys.botToken, "setMyCommands", { commands: COMMANDS }).catch(() => undefined);
+  await save(userId, chatId, await sha256(secret), keys);
+  return reply({ ok: true });
+}
+
+async function save(userId: string, chatId: string, secretHash: string, keys: LinkedKeys): Promise<void> {
   await sql`
     insert into public.bot_studios (user_id, chat_id, secret_hash, sealed)
-    values (${userId}, ${chatId}, ${await sha256(secret)}, ${await seal(keys)})
+    values (${userId}, ${chatId}, ${secretHash}, ${await seal(keys)})
     on conflict (user_id) do update
       set chat_id = excluded.chat_id, secret_hash = excluded.secret_hash, sealed = excluded.sealed, updated_at = now()`;
-  return reply({ ok: true });
 }
 
 async function unlink(userId: string): Promise<Response> {
   const [existing] = await sql<{ sealed: string }[]>`select sealed from public.bot_studios where user_id = ${userId}`;
   if (existing) {
     const { botToken } = await open(existing.sealed);
-    await bot(botToken, "deleteWebhook").catch(() => undefined);
+    if (botToken !== env("BOT_TOKEN")) await bot(botToken, "deleteWebhook").catch(() => undefined);
     await sql`delete from public.bot_studios where user_id = ${userId}`;
   }
   return reply({ ok: true });

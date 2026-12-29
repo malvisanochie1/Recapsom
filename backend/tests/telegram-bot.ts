@@ -8,6 +8,19 @@ export interface Sent {
   buttons: { text: string; callback_data: string }[];
 }
 
+/** What a person's app links, and how it is locked while it waits in the database. */
+type LinkedStudio = { hasTelegramId?: boolean } & Record<string, unknown>;
+
+async function seal(studio: LinkedStudio, serverSecret: string): Promise<string> {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const material = await crypto.subtle.importKey("raw", bytes(serverSecret), "HKDF", false, ["deriveKey"]);
+  const derivation = { name: "HKDF", hash: "SHA-256", salt: bytes("recapsom-bot-studios"), info: bytes("studio keys v1") };
+  const key = await crypto.subtle.deriveKey(derivation, material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const iv = new Uint8Array(12);
+  const locked = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes(JSON.stringify(studio)));
+  return Buffer.concat([iv, new Uint8Array(locked)]).toString("base64");
+}
+
 const SECRET = "secret-for-tests";
 const CHAT = 5;
 
@@ -20,11 +33,20 @@ export class TelegramBot {
   /** What the assistant answers; it is out of reach until this is set. */
   assistant: Record<string, unknown> | null = null;
   isStudioOutdated = false;
+  isGitHubDown = false;
   isStorageFull = false;
+  /** The service that no longer accepts the person's key. */
+  refusedBy: "GitHub" | "Backblaze" | null = null;
+  /** The studio's runs, as GitHub lists them. */
+  runs: { status: string; display_title: string }[] = [];
+  /** The recaps this person has. */
+  recaps: { job_id: string; title: string; created_at: Date }[] = [];
+  private secret = SECRET;
   private readonly rows: Record<string, unknown>[] = [];
   private handler: ((request: Request) => Promise<Response>) | null = null;
 
-  static async start(): Promise<TelegramBot> {
+  /** Starts the owner's bot, or with `linked` a studio someone's app linked. */
+  static async start(linked?: LinkedStudio): Promise<TelegramBot> {
     const bot = new TelegramBot();
     const secrets: Record<string, string> = {
       WEBHOOK_SECRET: SECRET,
@@ -32,7 +54,10 @@ export class TelegramBot {
       GITHUB_REPO: "friend/recapsom-studio",
       B2_BUCKET_NAME: "bucket",
       GROQ_KEY: "groq",
+      SUPABASE_DB_URL: "postgres://server",
     };
+    if (linked) bot.secret = "c".repeat(64);
+    const link = linked && { user_id: "friend", chat_id: String(CHAT), sealed: await seal(linked, secrets.SUPABASE_DB_URL!) };
     vi.stubGlobal("Deno", {
       env: { get: (name: string) => secrets[name] },
       serve: (handler: (request: Request) => Promise<Response>) => (bot.handler = handler),
@@ -40,7 +65,10 @@ export class TelegramBot {
     vi.stubGlobal("fetch", bot.fetch);
     // Drafts are the only rows these conversations need back.
     const sql = Object.assign(async (query: TemplateStringsArray) => {
-      return /from public\.bot_drafts/.test(query.join("")) ? bot.rows : [];
+      const text = query.join("");
+      if (/from public\.bot_drafts/.test(text)) return bot.rows;
+      if (/from public\.bot_studios/.test(text)) return link ? [link] : [];
+      return /as all_jobs/.test(text) ? bot.recaps : [];
     }, { json: (value: unknown) => value });
     vi.stubGlobal("postgresForTests", () => sql);
 
@@ -57,7 +85,12 @@ export class TelegramBot {
   }
 
   async write(text: string): Promise<Sent[]> {
-    return this.receive({ message: { message_id: 1, chat: { id: CHAT, type: "private" }, text } });
+    return this.send({ text });
+  }
+
+  /** Any message, a movie file for example. */
+  async send(message: Record<string, unknown>): Promise<Sent[]> {
+    return this.receive({ message: { message_id: 1, chat: { id: CHAT, type: "private" }, ...message } });
   }
 
   async tap(button: string): Promise<Sent[]> {
@@ -66,7 +99,7 @@ export class TelegramBot {
 
   private async receive(update: Record<string, unknown>): Promise<Sent[]> {
     const before = this.sent.length;
-    const headers = { "x-telegram-bot-api-secret-token": SECRET };
+    const headers = { "x-telegram-bot-api-secret-token": this.secret };
     await this.handler?.(new Request("https://bot", { method: "POST", headers, body: JSON.stringify(update) }));
     return this.sent.slice(before);
   }
@@ -89,7 +122,9 @@ export class TelegramBot {
   };
 
   private github(url: string, body: { inputs?: Record<string, string> }): Response {
-    if (!url.endsWith("/dispatches")) return Response.json({ total_count: 0 });
+    if (this.refusedBy === "GitHub") return new Response("{}", { status: 401 });
+    if (!url.endsWith("/dispatches")) return Response.json({ workflow_runs: this.runs });
+    if (this.isGitHubDown) return new Response("{}", { status: 502 });
     if (this.isStudioOutdated) return new Response("{}", { status: 422 });
     this.started.push({ workflow: url.split("/").at(-2) ?? "", inputs: body.inputs ?? {} });
     return new Response(null, { status: 204 });
@@ -97,6 +132,7 @@ export class TelegramBot {
 
   private storage(url: string): Response {
     if (url.includes("b2_authorize_account")) {
+      if (this.refusedBy === "Backblaze") return new Response("{}", { status: 401 });
       const storageApi = { apiUrl: "https://storage", downloadUrl: "https://storage" };
       return Response.json({ accountId: "a", authorizationToken: "t", apiInfo: { storageApi } });
     }

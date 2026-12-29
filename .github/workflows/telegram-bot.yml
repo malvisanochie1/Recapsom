@@ -1,6 +1,7 @@
 name: Set up the Telegram bot
+# The live server changes from main only. A release branch puts its own copies next to it, for the trial website.
 on:
-  push: { branches: [main], paths: ['backend/edge/telegram/**', 'backend/edge/trending/**', 'backend/edge/report/**', 'backend/edge/studio/**', 'backend/database/**'] }
+  push: { branches: [main, 'release-*'], paths: ['backend/edge/**', 'backend/src/telegram-setup/**', 'backend/database/**'] }
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,4 +42,23 @@ jobs:
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
           B2_BUCKET_NAME: ${{ secrets.B2_BUCKET_NAME }}
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: npm run --silent telegram-setup
+
+  trial:
+    needs: tests
+    if: startsWith(github.ref, 'refs/heads/release-')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci --silent
+      - name: Deploy the trial's own copies
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: npm run --silent telegram-setup -- --trial
