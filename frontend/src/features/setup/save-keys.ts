@@ -7,7 +7,7 @@ import { limitToStorage } from '@/features/storage/storage-key.api';
 
 import { parseRepo } from './checks';
 import { loadValues, saveValue, useSetupStore } from './keys.store';
-import { isFilled, STEPS } from './steps';
+import { studioSecrets } from './studio';
 
 /**
  * Puts every confirmed key where it is needed: locked into the account, encrypted into the person's own studio, and
@@ -23,19 +23,11 @@ export async function saveConfirmedKeys(): Promise<void> {
   if (!verified.github || !repo || !values.githubToken) return;
 
   await connectStudioReports(values.githubToken, repo);
-  const secrets = STEPS.filter((step) => verified[step.id] && isFilled(step, values))
-    .flatMap((step) => step.fields)
-    .flatMap((field) => (field.secretName ? [[field.secretName, values[field.key]!.trim()] as const] : []));
-  await saveSecrets(values.githubToken, repo, Object.fromEntries(secrets));
+  await saveSecrets(values.githubToken, repo, studioSecrets(values));
   markSaved(true);
   await syncKeys().catch(() => undefined);
   // The bot is an extra: its trouble is reported by itself and never makes a saved key look unsaved.
   await linkTelegramBrain().catch(() => undefined);
-}
-
-/** Before work that needs the studio: anything still waiting to be saved there goes first. */
-export async function ensureKeysSaved(): Promise<void> {
-  if (!useSetupStore.getState().savedToGitHub) await saveConfirmedKeys();
 }
 
 /**

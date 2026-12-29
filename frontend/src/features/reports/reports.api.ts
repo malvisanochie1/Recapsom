@@ -78,18 +78,21 @@ export async function linkTelegramBrain(): Promise<void> {
 }
 
 /**
- * Brings the studio's jobs up to date and gives it a fresh report token, once per app start, so a run
+ * Brings the studio's jobs up to date and gives it a fresh report token, once per app start and studio, so a run
  * that stops tells the owner why by itself. Never blocks the person's own work: a failure here is retried
  * on the next start.
  */
 export function connectStudioReports(githubToken: string, repo: Repo): Promise<void> {
   if (!hasAccounts || !githubToken) return Promise.resolve();
-  const studio = `${repo.owner}/${repo.name}`;
+  const studio = `${githubToken}@${repo.owner}/${repo.name}`;
   if (connected?.studio !== studio) {
-    const done = connect(githubToken, repo).catch(() => {
-      connected = null;
-    });
-    connected = { studio, done };
+    const attempt = {
+      studio,
+      done: connect(githubToken, repo).catch(() => {
+        if (connected === attempt) connected = null;
+      }),
+    };
+    connected = attempt;
   }
   return connected.done;
 }

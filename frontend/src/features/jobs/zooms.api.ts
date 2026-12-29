@@ -1,5 +1,5 @@
 import { startRerender } from '@/features/github/github.api';
-import { myStudio } from '@/features/setup/studio';
+import { giveKeys, openStudio } from '@/features/setup/studio';
 import { readJson, signedFileUrls, writeJson, type B2Session } from '@/features/storage/b2.api';
 
 import { storage } from '@/features/storage/session';
@@ -81,8 +81,9 @@ export async function saveAndRerender(
   recap: number,
   edits: Record<number, ZoomEdit>,
 ): Promise<void> {
-  const { token, repo } = await myStudio();
-  const session = await storage();
+  const studio = await openStudio();
+  const session = await storage(studio.values);
   await writeJson(session, `${folder(jobId, recap)}/edits.json`, { main: edits, saved: Date.now() });
-  await startRerender(token, repo, { job: jobId, recap });
+  await giveKeys(studio);
+  await startRerender(studio.token, studio.repo, { job: jobId, recap });
 }

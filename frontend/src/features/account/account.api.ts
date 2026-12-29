@@ -30,6 +30,8 @@ import { withTimeout } from '@/lib/with-timeout';
 const STUDIO_KEY = 'recapsom.account.studio';
 const IMPORT_KEY = 'recapsom.account.import';
 const PENDING_KEY = 'recapsom.account.pending';
+// Which account the keys on this device belong to.
+const KEYS_OWNER = 'recapsom.account.keysOf';
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
 interface StudioRow {
@@ -79,11 +81,18 @@ async function readStudioKey(): Promise<Uint8Array | null> {
   return stored ? base64ToBytes(stored) : null;
 }
 
-/** True when this device is signed in and holds the studio key. */
+/** False while this device still holds the keys of another account, after a link in an email signed this one in. */
+async function areKeysOf(id: string): Promise<boolean> {
+  const owner = await AsyncStorage.getItem(KEYS_OWNER);
+  return !owner || owner === id;
+}
+
+/** True when this device is signed in and holds that account's studio key. */
 export async function isSignedIn(): Promise<boolean> {
   if (!hasAccounts) return false;
   const { data } = await supabase().auth.getSession();
-  return Boolean(data.session) && Boolean(await readStudioKey());
+  const id = data.session?.user.id;
+  return Boolean(id) && Boolean(await readStudioKey()) && (await areKeysOf(id as string));
 }
 
 export async function currentEmail(): Promise<string | null> {
@@ -177,6 +186,7 @@ function withProgress(values: Record<string, string>): Record<string, string> {
 export async function enterStudio(password: string): Promise<void> {
   const id = await userId();
   const row = await readStudio(id);
+  if (!(await areKeysOf(id))) await clearDevice();
   const local = await loadValues();
 
   let studioKey: Uint8Array | null = null;
@@ -208,6 +218,7 @@ export async function enterStudio(password: string): Promise<void> {
   }
 
   await writeSecret(STUDIO_KEY, bytesToBase64(studioKey));
+  await AsyncStorage.setItem(KEYS_OWNER, id);
   await pullJobs();
 }
 
@@ -253,11 +264,13 @@ export async function createAccount(email: string, password: string): Promise<bo
   // Waiting for the Confirm email button. The studio is prepared now, while the password is known,
   // so tapping the button on this device opens the account without asking for it again.
   const studioKey = newStudioKey();
+  // Keys set up here before there was an account go along; another account's keys never do.
+  const isFree = !(await AsyncStorage.getItem(KEYS_OWNER));
   const pending: PendingStudio = {
     email: email.trim().toLowerCase(),
     studioKey: bytesToBase64(studioKey),
     wrappedKey: wrapStudioKey(studioKey, password),
-    vault: sealValues(withProgress(await loadValues()), studioKey),
+    vault: isFree ? sealValues(withProgress(await loadValues()), studioKey) : null,
   };
   await writeSecret(PENDING_KEY, JSON.stringify(pending));
   return false;
@@ -329,7 +342,9 @@ export async function finishSignUp(): Promise<boolean> {
     .from('studios')
     .insert({ user_id: id, wrapped_key: pending.wrappedKey, vault: pending.vault });
   if (error) throw explain(error);
+  if (!(await areKeysOf(id))) await clearDevice();
   await writeSecret(STUDIO_KEY, pending.studioKey);
+  await AsyncStorage.setItem(KEYS_OWNER, id);
   await deleteSecret(PENDING_KEY);
   if (pending.vault) await applyValues(openValues(pending.vault, base64ToBytes(pending.studioKey)));
   // Anything confirmed while waiting for the email goes up now too.
@@ -360,7 +375,9 @@ export async function syncKeys(): Promise<void> {
   const studioKey = await readStudioKey();
   if (!studioKey) return;
   try {
-    await saveVault(await userId(), studioKey, await loadValues());
+    const id = await userId();
+    if (!(await areKeysOf(id))) return;
+    await saveVault(id, studioKey, await loadValues());
     await AsyncStorage.removeItem(SYNC_PENDING);
   } catch (error) {
     await AsyncStorage.setItem(SYNC_PENDING, '1');
@@ -376,8 +393,9 @@ export async function refreshKeys(): Promise<void> {
   if (!hasAccounts) return;
   const studioKey = await readStudioKey();
   if (!studioKey) return;
-  if (await AsyncStorage.getItem(SYNC_PENDING)) await syncKeys();
   const id = await userId();
+  if (!(await areKeysOf(id))) return;
+  if (await AsyncStorage.getItem(SYNC_PENDING)) await syncKeys();
   const row = await readStudio(id);
   if (!row?.vault) return syncKeys();
   try {
@@ -386,7 +404,23 @@ export async function refreshKeys(): Promise<void> {
     // Locked with an older studio key (the password was reset on another phone): log in again to open it.
     return;
   }
+  await AsyncStorage.setItem(KEYS_OWNER, id);
   await saveVault(id, studioKey, await loadValues());
+}
+
+/** Takes everything of one account off this device. Its locked copy stays with the account. */
+async function clearDevice(): Promise<void> {
+  await Promise.all([
+    clearValues(),
+    deleteSecret(STUDIO_KEY),
+    deleteSecret(IMPORT_KEY),
+    AsyncStorage.removeItem(KEYS_OWNER),
+    AsyncStorage.removeItem(SYNC_PENDING),
+  ]);
+  useSetupStore.getState().reset();
+  useJobsStore.getState().clear();
+  useNoticeStore.getState().reset();
+  useChatStore.getState().clear();
 }
 
 /**
@@ -405,16 +439,8 @@ export async function logOut(): Promise<void> {
       .auth.signOut()
       .catch(() => undefined);
   }
-  await Promise.all([
-    clearValues(),
-    deleteSecret(STUDIO_KEY),
-    deleteSecret(IMPORT_KEY),
-    deleteSecret(PENDING_KEY),
-  ]);
-  useSetupStore.getState().reset();
-  useJobsStore.getState().clear();
-  useNoticeStore.getState().reset();
-  useChatStore.getState().clear();
+  await clearDevice();
+  await deleteSecret(PENDING_KEY);
 }
 
 export async function saveJob(job: JobEntry): Promise<void> {

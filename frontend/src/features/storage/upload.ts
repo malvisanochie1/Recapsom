@@ -15,6 +15,8 @@ const PART_ATTEMPTS = 5;
 const STATE_KEY = 'recapsom.upload';
 
 interface UploadState {
+  /** An unfinished upload can only go on in the storage it began in. */
+  bucket: string;
   uri: string;
   size: number;
   fileId: string;
@@ -22,11 +24,11 @@ interface UploadState {
   hashes: string[];
 }
 
-async function loadState(uri: string, size: number): Promise<UploadState | null> {
+async function loadState(bucket: string, uri: string, size: number): Promise<UploadState | null> {
   const raw = await AsyncStorage.getItem(STATE_KEY);
   if (!raw) return null;
   const state = JSON.parse(raw) as UploadState;
-  return state.uri === uri && state.size === size ? state : null;
+  return state.bucket === bucket && state.uri === uri && state.size === size ? state : null;
 }
 
 async function saveState(state: UploadState | null): Promise<void> {
@@ -87,14 +89,21 @@ export async function uploadMovie(
   const handle = file.open(FileMode.ReadOnly);
   try {
     const size = handle.size ?? 0;
-    let state = await loadState(uri, size);
+    let state = await loadState(session.bucketName, uri, size);
     if (!state) {
       const started = await call<{ fileId: string }>(session, 'b2_start_large_file', {
         bucketId: session.bucketId,
         fileName: storageName,
         contentType: 'b2/x-auto',
       });
-      state = { uri, size, fileId: started.fileId, name: storageName, hashes: [] };
+      state = {
+        bucket: session.bucketName,
+        uri,
+        size,
+        fileId: started.fileId,
+        name: storageName,
+        hashes: [],
+      };
       await saveState(state);
     }
 

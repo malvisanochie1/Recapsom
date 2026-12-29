@@ -46,7 +46,9 @@ import {
   type Voice,
 } from '@/features/jobs/narration';
 import { MOST_RECAPS, mostRecaps } from '@/features/jobs/run-time';
+import { checkRepoAccess } from '@/features/github/github.api';
 import { KeysNeeded } from '@/features/setup/components/KeysNeeded';
+import { openStudio } from '@/features/setup/studio';
 import { Problem } from '@/features/setup/components/Problem';
 import { missingFor } from '@/features/setup/needs';
 import type { Step } from '@/features/setup/steps';
@@ -185,12 +187,15 @@ export default function NewRecap() {
       if (needed.length) return;
       const name = title.trim();
       if (!name) throw new Error('Give the movie a name, so you can find it later.');
+      // The movie, the recap's details and the studio's keys all come from this one opening of the account.
+      const studio = await openStudio();
       let source: MovieSource;
       if (kind === 'file') {
         if (!file) throw new Error('Choose the movie file first.');
         setStage('Opening your storage…');
         retryStorage();
-        const session = await storage();
+        await checkRepoAccess(studio.token, studio.repo);
+        const session = await storage(studio.values);
         setStage(null);
         setProgress(0);
         const uploaded = await uploadMovie(session, file.uri, newUploadName(file.name), (p) =>
@@ -207,7 +212,7 @@ export default function NewRecap() {
         }
         source = { type: 'url', url };
       }
-      const id = await createJob({
+      const id = await createJob(studio, {
         title: name.slice(0, 120),
         source,
         recaps,

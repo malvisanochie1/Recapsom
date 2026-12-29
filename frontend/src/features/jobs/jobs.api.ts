@@ -2,9 +2,8 @@ import { hasAccounts } from '@/features/account/config';
 import { supabase } from '@/features/account/supabase';
 import { cancelRun, latestRecapRun, startRecapJob } from '@/features/github/github.api';
 import { connectStudioReports, reportError } from '@/features/reports/reports.api';
-import { ensureKeysSaved } from '@/features/setup/save-keys';
-import { myStudio } from '@/features/setup/studio';
-import { readJson, writeJson, type B2Session } from '@/features/storage/b2.api';
+import { giveKeys, myStudio, openStudio, type Studio } from '@/features/setup/studio';
+import { readJson, writeJson } from '@/features/storage/b2.api';
 import { retryStorage, storage } from '@/features/storage/session';
 import { randomId } from '@/lib/random';
 
@@ -39,13 +38,17 @@ export function newUploadName(fileName: string): string {
   return `uploads/${randomId(32)}.${extension}`;
 }
 
-/** Marks a recap as waiting, then has the studio start it. If GitHub refuses, the owner gets the exact reason. */
-async function send(session: B2Session, id: string, job: { recaps: number; minutes: number }): Promise<void> {
-  const { token, repo } = await myStudio();
+/**
+ * Marks a recap as waiting, then has the studio start it, right after the keys it needs to find it. If GitHub refuses
+ * either, nothing starts and the owner gets the exact reason.
+ */
+async function send(studio: Studio, id: string, job: { recaps: number; minutes: number }): Promise<void> {
+  const { token, repo } = studio;
+  const session = await storage(studio.values);
   await writeJson(session, `jobs/${id}/status.json`, { stage: 'queued', updated: seconds() });
   await connectStudioReports(token, repo);
-  await ensureKeysSaved();
   try {
+    await giveKeys(studio);
     await startRecapJob(token, repo, { job: id, recaps: job.recaps, minutes: job.minutes });
   } catch (error) {
     reportError('Sending a recap to the studio', error, { job: id });
@@ -53,17 +56,18 @@ async function send(session: B2Session, id: string, job: { recaps: number; minut
   }
 }
 
-export async function createJob(settings: JobSettings): Promise<string> {
+/** Starts a recap in the studio that was open when its movie was added, so both are in the same storage. */
+export async function createJob(studio: Studio, settings: JobSettings): Promise<string> {
   retryStorage();
-  const session = await storage();
+  const session = await storage(studio.values);
   const id = randomId(24);
   await writeJson(session, `jobs/${id}/job.json`, { ...settings, created: Date.now() });
-  await send(session, id, settings);
+  await send(studio, id, settings);
   return id;
 }
 
-export async function loadSettings(id: string): Promise<JobSettings> {
-  const settings = await readJson<JobSettings>(await storage(), `jobs/${id}/job.json`);
+export async function loadSettings(id: string, studio?: Studio): Promise<JobSettings> {
+  const settings = await readJson<JobSettings>(await storage(studio?.values), `jobs/${id}/job.json`);
   if (!settings) throw new Error('This recap’s settings are no longer stored. Start a new recap instead.');
   return settings;
 }
@@ -74,16 +78,18 @@ export async function loadSettings(id: string): Promise<JobSettings> {
  */
 export async function revoiceJob(id: string, voice: Voice): Promise<string> {
   retryStorage();
-  const original = await loadSettings(id);
+  const studio = await openStudio();
+  const original = await loadSettings(id, studio);
   // A speed the person set stays; the old voice's own speed doesn't follow to the new one.
   const speed = original.speed === startingSpeed(original.voice) ? null : original.speed;
-  return createJob({ ...original, voice, speed, revoiceOf: id });
+  return createJob(studio, { ...original, voice, speed, revoiceOf: id });
 }
 
 /** Makes a finished recap once more, exactly as it was, from a movie that can still be fetched. */
 export async function remakeJob(id: string): Promise<string> {
   retryStorage();
-  return createJob({ ...(await loadSettings(id)), revoiceOf: id });
+  const studio = await openStudio();
+  return createJob(studio, { ...(await loadSettings(id, studio)), revoiceOf: id });
 }
 
 /**
@@ -92,7 +98,8 @@ export async function remakeJob(id: string): Promise<string> {
  */
 export async function resumeJob(id: string): Promise<void> {
   retryStorage();
-  await send(await storage(), id, await loadSettings(id));
+  const studio = await openStudio();
+  await send(studio, id, await loadSettings(id, studio));
 }
 
 /**

@@ -10,7 +10,7 @@ import { PressableScale } from '@/components/ui/PressableScale';
 import { Text } from '@/components/ui/Text';
 import { startKit } from '@/features/github/github.api';
 import type { PostingKit } from '@/features/jobs/jobs.types';
-import { myStudio } from '@/features/setup/studio';
+import { giveKeys, openStudio } from '@/features/setup/studio';
 import { errorMessage } from '@/lib/http';
 import { palette } from '@/theme';
 
@@ -53,8 +53,9 @@ export function KitList({ kit, jobId, recap }: { kit?: PostingKit; jobId: string
     setBusy(true);
     setState(null);
     try {
-      const { token, repo } = await myStudio();
-      await startKit(token, repo, { job: jobId, recap });
+      const studio = await openStudio();
+      await giveKeys(studio);
+      await startKit(studio.token, studio.repo, { job: jobId, recap });
       setState({ text: 'Writing it now. Open this recap again in about 2 minutes.', isError: false });
     } catch (error) {
       setState({ text: errorMessage(error), isError: true });

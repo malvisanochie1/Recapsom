@@ -13,6 +13,11 @@ export class AccountService {
   isReachable = true;
   private signedIn: string | null = null;
 
+  /** The button or code in an email: signed in straight away, without a password. */
+  signInFromEmail(email: string): void {
+    this.signedIn = email;
+  }
+
   client() {
     const answer = <T>(data: T) =>
       this.isReachable ? { data, error: null } : { data: null, error: { status: 0, message: 'network' } };
@@ -31,6 +36,7 @@ export class AccountService {
           if (this.isReachable) this.signedIn = email;
           return answer({});
         },
+        updateUser: async () => answer({}),
         getSession: async () => ({
           data: { session: this.signedIn ? { user: { id: this.signedIn, email: this.signedIn } } : null },
         }),
@@ -60,6 +66,7 @@ export class AccountService {
             update: (row: Row) => ({ eq: () => save(row) }),
           };
         }
+        if (table === 'report_tokens') return { insert: async () => answer(null) };
         if (table === 'job_status') {
           return {
             select: () => ({

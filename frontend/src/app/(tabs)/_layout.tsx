@@ -4,10 +4,11 @@ import { useEffect } from 'react';
 import { TabBar } from '@/components/layout/TabBar';
 import { refreshKeys } from '@/features/account/account.api';
 import { useNoticeStore } from '@/features/notices/notices.store';
-import { connectStudioReports, linkTelegramBrain } from '@/features/reports/reports.api';
+import { connectStudioReports } from '@/features/reports/reports.api';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { swapFullStorageKey } from '@/features/setup/save-keys';
+import { giveKeys } from '@/features/setup/studio';
 import { palette } from '@/theme';
 
 /**
@@ -24,7 +25,8 @@ function useStudioUpToDate(): void {
       if (!repo || !values.githubToken) return;
       await connectStudioReports(values.githubToken, repo);
       if (await swapFullStorageKey()) announce('storageKey');
-      else await linkTelegramBrain().catch(() => undefined);
+      // Recaps started from Telegram never pass through the app, so the studio's and the bot's keys are brought level here.
+      await giveKeys({ token: values.githubToken, repo, values: await loadValues() });
     })().catch(() => undefined);
   }, [announce]);
 }
