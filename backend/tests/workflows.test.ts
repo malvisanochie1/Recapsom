@@ -50,7 +50,7 @@ describe("the jobs that build and publish Recapsom", () => {
 
   it("keeps the engine's source out of what a public project stores", () => {
     const build = job("engine-image.yml", "build");
-    expect(build).toContain("cache-to: type=gha,mode=min");
+    expect(build).toContain("cache-to: type=gha,scope=engine,mode=min");
     expect(build).toContain("DOCKER_BUILD_RECORD_UPLOAD: false");
     expect(job("engine-image.yml", "test")).toContain("--tb=line");
   });

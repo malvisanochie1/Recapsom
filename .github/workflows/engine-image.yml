@@ -88,9 +88,9 @@ jobs:
             org.opencontainers.image.source=https://github.com/malvisanochie1/Recapsom
             org.opencontainers.image.revision=${{ needs.test.outputs.commit }}
             org.opencontainers.image.version=${{ github.run_number }}
-          cache-from: type=gha
+          cache-from: type=gha,scope=engine
           # Only the finished image's layers: the build stage holds the source, and this project's cache is public.
-          cache-to: type=gha,mode=min
+          cache-to: type=gha,scope=engine,mode=min
         env:
           DOCKER_BUILD_RECORD_UPLOAD: false
           DOCKER_BUILD_SUMMARY: false
@@ -115,6 +115,19 @@ jobs:
           docker push --quiet "$IMAGE:$GITHUB_RUN_NUMBER"
           docker buildx imagetools create --tag "$IMAGE:trial" "$IMAGE:$GITHUB_RUN_NUMBER"
           echo "## Engine $GITHUB_RUN_NUMBER is on the trial" >> "$GITHUB_STEP_SUMMARY"
+
+  install:
+    # The owner's studio installs the same engine from its source instead of running the image; that must work too.
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/install-engine
+        with:
+          token: ${{ secrets.ENGINE_REPO_TOKEN }}
+          channel: trial
+      - run: recapsom self-check
 
   live:
     if: inputs.live != ''

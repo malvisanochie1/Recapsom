@@ -7,6 +7,9 @@ inputs:
   token:
     description: Read-only token for the engine's private repository
     required: true
+  channel:
+    description: Which engine to install, latest (live) or trial. Blank follows the branch.
+    default: ""
   media:
     description: Also install ffmpeg and the caption fonts
     default: "true"
@@ -20,8 +23,10 @@ runs:
     - name: Find the published engine
       id: engine
       shell: bash
+      env:
+        CHANNEL: ${{ inputs.channel }}
       run: |
-        channel=$([ "$GITHUB_REF_NAME" = main ] && echo latest || echo trial)
+        channel=${CHANNEL:-$([ "$GITHUB_REF_NAME" = main ] && echo latest || echo trial)}
         for wait in 0 5 20 60; do
           sleep "$wait"
           labels=$(docker buildx imagetools inspect "ghcr.io/malvisanochie1/recapsom-engine:$channel" \
