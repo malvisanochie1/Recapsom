@@ -61,6 +61,11 @@ export function startingSpeed(voice: Voice): number | null {
   return VOICES.find((v) => v.value === voice)?.speed ?? null;
 }
 
+/** The speed after a voice is picked: the one the person set, or else the voice's own. Mix always uses each voice's own. */
+export function speedFor(voice: Voice, chosen: number | null): number | null {
+  return voice === 'mix' ? null : (chosen ?? startingSpeed(voice));
+}
+
 /** Choices passed to the New recap screen (from the Assistant), kept only when they are valid. */
 export function pickGiven(params: Record<string, string | string[] | undefined>): {
   recaps?: number;

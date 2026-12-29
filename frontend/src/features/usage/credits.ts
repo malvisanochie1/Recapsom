@@ -29,7 +29,7 @@ export interface Credits {
 
 const GUESSED_LIMITS: Record<string, number> = { flash: 20, 'flash-lite': 500 };
 // Until the first recap is measured: a careful guess at what one 10-minute recap uses.
-const GUESSED_PER_RECAP: Record<string, number> = { flash: 6, 'flash-lite': 20 };
+const GUESSED_PER_RECAP: Record<string, number> = { flash: 6, 'flash-lite': 60 };
 const GUESSED_RECAP_BYTES = 0.8e9;
 const FREE_STORAGE = 10e9;
 // The last few percent are left free, so a recap never stops at its very end.

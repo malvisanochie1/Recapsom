@@ -30,6 +30,7 @@ import {
   firstVoice,
   LANGUAGES,
   pickGiven,
+  speedFor,
   startingSpeed,
   voicesFor,
   type Language,
@@ -97,6 +98,8 @@ export default function NewRecap() {
   const [speed, setSpeed] = useState<number | null>(
     startingSpeed(given.voice ?? firstVoice(given.language ?? DEFAULT_LANGUAGE)),
   );
+  // A speed the person set stays, whatever voice or language they pick after it.
+  const [chosenSpeed, setChosenSpeed] = useState<number | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [isWorking, setWorking] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
@@ -278,7 +281,7 @@ export default function NewRecap() {
               setCaptions(next);
               const spoken = firstVoice(next);
               setVoice(spoken);
-              setSpeed(startingSpeed(spoken));
+              setSpeed(speedFor(spoken, chosenSpeed));
             }}
           />
           <Choice<Language>
@@ -302,7 +305,7 @@ export default function NewRecap() {
             value={voice}
             onChange={(next) => {
               setVoice(next);
-              setSpeed(startingSpeed(next));
+              setSpeed(speedFor(next, chosenSpeed));
             }}
           />
           {voice === 'mix' ? (
@@ -321,7 +324,10 @@ export default function NewRecap() {
               step={SPEED_STEP}
               decimals={1}
               unit="x"
-              onChange={setSpeed}
+              onChange={(next) => {
+                setSpeed(next);
+                setChosenSpeed(next);
+              }}
             />
           )}
           {voice !== 'mix' && speed !== null ? <VoicePreview voice={voice} speed={speed} /> : null}

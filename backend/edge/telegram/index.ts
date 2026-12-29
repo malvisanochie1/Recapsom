@@ -694,6 +694,7 @@ function ago(seconds: number): string {
 /** Where in its recap each step sits, in the order the engine runs them. */
 const STEP_SHARE: Record<string, number> = {
   "writing the script": 0.05,
+  "matching the pictures to the words": 0.15,
   "writing the 3-minute version": 0.25,
   "rendering the wide video": 0.35,
   "making the tall video": 0.7,
@@ -1076,7 +1077,7 @@ function saidAmount(text: string): Amount | undefined {
 const GUESSED_LIMITS: Record<string, number> = { flash: 20, "flash-lite": 500 };
 const GUESSED_PER_RECAP: Record<string, number> = {
   flash: 6,
-  "flash-lite": 20,
+  "flash-lite": 60,
 };
 const GUESSED_RECAP_BYTES = 0.8e9;
 const FREE_STORAGE = 10e9;
