@@ -3,20 +3,20 @@ import { useEffect } from 'react';
 
 import { TabBar } from '@/components/layout/TabBar';
 import { connectStudioReports } from '@/features/reports/reports.api';
-import { parseRepo } from '@/features/setup/checks';
-import { loadValues } from '@/features/setup/keys.store';
+import { giveKeys, openStudio } from '@/features/setup/studio';
 import { palette } from '@/theme';
 
 /**
- * Once per app start, brings this studio level with the owner's: its jobs, its shared settings and its
+ * Once per app start, brings this studio level with the owner's: its jobs, its keys and its
  * Telegram chat. Runs quietly; anything that fails is tried again on the next start.
  */
 function useStudioUpToDate(): void {
   useEffect(() => {
     void (async () => {
-      const values = await loadValues();
-      const repo = parseRepo(values.githubRepo ?? '');
-      if (repo && values.githubToken) await connectStudioReports(values.githubToken, repo);
+      const studio = await openStudio();
+      await connectStudioReports(studio.token, studio.repo);
+      // Recaps started from Telegram never pass through the app, so their keys are brought level here.
+      await giveKeys(studio);
     })().catch(() => undefined);
   }, []);
 }

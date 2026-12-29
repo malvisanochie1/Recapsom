@@ -9,7 +9,7 @@ import { loadValues } from '@/features/setup/keys.store';
 
 const FUNCTION = 'report';
 
-let connected: Promise<void> | null = null;
+let connected: { studio: string; done: Promise<void> } | null = null;
 
 async function connect(githubToken: string, repo: Repo): Promise<void> {
   // The owner's own repository is left as it is; only friends' studios report.
@@ -65,16 +65,23 @@ export async function linkTelegramBrain(): Promise<void> {
 }
 
 /**
- * Brings the studio's jobs up to date and gives it a fresh report token, once per app start, so a run
+ * Brings the studio's jobs up to date and gives it a fresh report token, once per app start and studio, so a run
  * that stops tells the owner why by itself. Never blocks the person's own work: a failure here is retried
  * on the next start.
  */
 export function connectStudioReports(githubToken: string, repo: Repo): Promise<void> {
   if (!hasAccounts || !githubToken) return Promise.resolve();
-  connected ??= connect(githubToken, repo).catch(() => {
-    connected = null;
-  });
-  return connected;
+  const studio = `${githubToken}@${repo.owner}/${repo.name}`;
+  if (connected?.studio !== studio) {
+    const attempt = {
+      studio,
+      done: connect(githubToken, repo).catch(() => {
+        if (connected === attempt) connected = null;
+      }),
+    };
+    connected = attempt;
+  }
+  return connected.done;
 }
 
 export interface StudioReport {
@@ -123,7 +130,12 @@ export async function listReports(): Promise<StudioReport[]> {
  * Sends a problem the app met itself to the owner: where it happened, the exact reason and any
  * details. Never contains keys. Fire and forget: reporting must never get in the person's way.
  */
-export function reportProblem(problem: { where: string; reason: string; detail?: string; job?: string }): void {
+export function reportProblem(problem: {
+  where: string;
+  reason: string;
+  detail?: string;
+  job?: string;
+}): void {
   if (!hasAccounts) return;
   void call({ action: 'problem', ...problem }).catch(() => undefined);
 }

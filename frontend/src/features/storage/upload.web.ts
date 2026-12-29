@@ -11,6 +11,8 @@ const PART_ATTEMPTS = 5;
 const STATE_KEY = 'recapsom.upload';
 
 interface UploadState {
+  /** An unfinished upload can only go on in the storage it began in. */
+  bucket: string;
   file: string;
   size: number;
   uploadId: string;
@@ -18,11 +20,11 @@ interface UploadState {
   etags: string[];
 }
 
-function loadState(file: string, size: number): UploadState | null {
+function loadState(bucket: string, file: string, size: number): UploadState | null {
   const raw = globalThis.localStorage?.getItem(STATE_KEY);
   if (!raw) return null;
   const state = JSON.parse(raw) as UploadState;
-  return state.file === file && state.size === size ? state : null;
+  return state.bucket === bucket && state.file === file && state.size === size ? state : null;
 }
 
 function saveState(state: UploadState | null): void {
@@ -70,12 +72,12 @@ export async function uploadMovie(
   const blob = await (await fetch(uri)).blob();
   const size = blob.size;
   const fileKey = `${size}:${(blob as File).name ?? ''}`;
-  let state = loadState(fileKey, size);
+  let state = loadState(session.bucketName, fileKey, size);
   if (!state) {
     const started = await s3(session, `${objectUrl(session, storageName)}?uploads`, { method: 'POST' });
     const uploadId = xmlValues(await started.text(), 'UploadId')[0];
     if (!uploadId) throw new ServiceError('Backblaze', 0, 'Backblaze did not start the upload. Try again.');
-    state = { file: fileKey, size, uploadId, name: storageName, etags: [] };
+    state = { bucket: session.bucketName, file: fileKey, size, uploadId, name: storageName, etags: [] };
     saveState(state);
   }
 

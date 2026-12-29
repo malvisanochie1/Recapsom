@@ -1,6 +1,5 @@
 import { startRerender } from '@/features/github/github.api';
-import { parseRepo } from '@/features/setup/checks';
-import { loadValues } from '@/features/setup/keys.store';
+import { giveKeys, openStudio } from '@/features/setup/studio';
 import { readJson, signedFileUrls, writeJson } from '@/features/storage/b2.api';
 
 import { storage } from './jobs.api';
@@ -64,10 +63,9 @@ export async function saveAndRerender(
   recap: number,
   edits: Record<number, ZoomEdit>,
 ): Promise<void> {
-  const values = await loadValues();
-  const repo = parseRepo(values.githubRepo);
-  if (!repo) throw new Error('Finish the GitHub step in Settings first.');
-  const session = await storage();
+  const studio = await openStudio();
+  const session = await storage(studio.values);
   await writeJson(session, `${folder(jobId, recap)}/edits.json`, { main: edits, saved: Date.now() });
-  await startRerender(values.githubToken, repo, { job: jobId, recap });
+  await giveKeys(studio);
+  await startRerender(studio.token, studio.repo, { job: jobId, recap });
 }

@@ -14,6 +14,7 @@ import { Stepper } from '@/components/ui/Stepper';
 import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
+import { checkRepoAccess } from '@/features/github/github.api';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
 import { createJob, newUploadName, retryStorage, storage, type MovieSource } from '@/features/jobs/jobs.api';
 import { VoicePreview } from '@/features/jobs/components/VoicePreview';
@@ -36,6 +37,7 @@ import {
   type Language,
   type Voice,
 } from '@/features/jobs/narration';
+import { openStudio } from '@/features/setup/studio';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
 import { errorMessage } from '@/lib/http';
 
@@ -132,12 +134,15 @@ export default function NewRecap() {
     try {
       const name = title.trim();
       if (!name) throw new Error('Give the movie a name, so you can find it later.');
+      // The movie, the recap's details and the studio's keys all come from this one opening of the account.
+      const studio = await openStudio();
       let source: MovieSource;
       if (kind === 'file') {
         if (!file) throw new Error('Choose the movie file first.');
         setStage('Opening your storage…');
         retryStorage();
-        const session = await storage();
+        await checkRepoAccess(studio.token, studio.repo);
+        const session = await storage(studio.values);
         setStage(null);
         setProgress(0);
         const uploaded = await uploadMovie(session, file.uri, newUploadName(file.name), (p) =>
@@ -154,7 +159,7 @@ export default function NewRecap() {
         }
         source = { type: 'url', url };
       }
-      const id = await createJob({
+      const id = await createJob(studio, {
         title: name.slice(0, 120),
         source,
         recaps,

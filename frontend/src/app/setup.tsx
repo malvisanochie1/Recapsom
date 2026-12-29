@@ -16,6 +16,7 @@ import { parseRepo, verifyStep } from '@/features/setup/checks';
 import { StepCard } from '@/features/setup/components/StepCard';
 import { loadValues, saveValue, useSetupStore } from '@/features/setup/keys.store';
 import { STEPS } from '@/features/setup/steps';
+import { studioSecrets } from '@/features/setup/studio';
 import { errorMessage } from '@/lib/http';
 import { withTimeout } from '@/lib/with-timeout';
 
@@ -84,14 +85,7 @@ export default function Setup() {
     try {
       const repo = parseRepo(values.githubRepo ?? '');
       if (!repo) throw new Error('Check the GitHub step first.');
-      const secrets = Object.fromEntries(
-        STEPS.flatMap((step) => step.fields)
-          .filter((field) => field.secretName)
-          .map((field) => [field.secretName as string, (values[field.key] ?? '').trim()])
-          // A skipped step (Telegram) saves nothing.
-          .filter(([, value]) => value),
-      );
-      await saveSecrets(values.githubToken ?? '', repo, secrets);
+      await saveSecrets(values.githubToken ?? '', repo, studioSecrets(values));
       markSaved(true);
       await syncKeys().catch(() => undefined);
       router.replace('/(tabs)');
