@@ -48,6 +48,13 @@ describe("the jobs that build and publish Recapsom", () => {
     expect(deploy).toContain('if [ "$IS_LIVE" = "true" ]; then where=(--prod); else where=(--alias trial); fi');
   });
 
+  it("keeps the engine's source out of what a public project stores", () => {
+    const build = job("engine-image.yml", "build");
+    expect(build).toContain("cache-to: type=gha,mode=min");
+    expect(build).toContain("DOCKER_BUILD_RECORD_UPLOAD: false");
+    expect(job("engine-image.yml", "test")).toContain("--tb=line");
+  });
+
   it("gives a new engine its number only after its tests, and never makes it live by itself", () => {
     const build = job("engine-image.yml", "build");
     expect(build).toMatch(/needs: test/);

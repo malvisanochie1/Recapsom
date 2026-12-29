@@ -89,7 +89,11 @@ jobs:
             org.opencontainers.image.revision=${{ needs.test.outputs.commit }}
             org.opencontainers.image.version=${{ github.run_number }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Only the finished image's layers: the build stage holds the source, and this project's cache is public.
+          cache-to: type=gha,mode=min
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+          DOCKER_BUILD_SUMMARY: false
       - name: Check the finished image
         run: |
           engine="$IMAGE:$GITHUB_RUN_NUMBER"
