@@ -10,5 +10,5 @@ export async function fetchCredits(): Promise<Credits> {
     readJson<CreditMeter>(await storage(), 'usage/meter.json').catch(() => null),
     fetchUsage().catch(() => null),
   ]);
-  return countCredits(meter, usage?.used ?? 0);
+  return countCredits(meter, usage);
 }

@@ -9,7 +9,7 @@ export function TrialBadge() {
   const { top } = useSafeAreaInsets();
   if (!isTrial) return null;
   return (
-    <View className="absolute inset-x-0 items-center" style={{ top: top + 6, pointerEvents: 'none' }}>
+    <View className="absolute right-3" style={{ top: top + 6, pointerEvents: 'none' }}>
       <View className="rounded-full border border-gold/40 bg-raised px-3 py-1">
         <Text variant="label">Trial version</Text>
       </View>

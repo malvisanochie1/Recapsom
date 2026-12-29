@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, FileMode } from 'expo-file-system';
 
-import { requestJson } from '@/lib/http';
+import { requestJson, StorageFullError } from '@/lib/http';
 
 import { call, type B2Session } from './b2.api';
 import type { UploadProgress } from './movie-rules';
@@ -64,6 +64,7 @@ async function uploadPart(
       });
       return;
     } catch (error) {
+      if (error instanceof StorageFullError) throw error;
       lastError = error;
       await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));
     }

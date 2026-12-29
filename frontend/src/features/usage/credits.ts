@@ -31,7 +31,9 @@ const GUESSED_LIMITS: Record<string, number> = { flash: 20, 'flash-lite': 500 };
 // Until the first recap is measured: a careful guess at what one 10-minute recap uses.
 const GUESSED_PER_RECAP: Record<string, number> = { flash: 6, 'flash-lite': 20 };
 const GUESSED_RECAP_BYTES = 0.8e9;
-const STORAGE_ROOM = 10e9 * 0.95;
+const FREE_STORAGE = 10e9;
+// The last few percent are left free, so a recap never stops at its very end.
+const USABLE_SHARE = 0.95;
 
 function pacificDay(now: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now);
@@ -46,7 +48,11 @@ function nextPacificMidnight(now: Date): Date {
   return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) + 1, summer ? 7 : 8));
 }
 
-export function countCredits(meter: CreditMeter | null, storageUsed: number, now = new Date()): Credits {
+export function countCredits(
+  meter: CreditMeter | null,
+  space: { used: number; limit: number } | null,
+  now = new Date(),
+): Credits {
   const isToday = meter?.day === pacificDay(now);
   const used = isToday ? (meter?.used ?? {}) : {};
   const made = isToday ? (meter?.recapsToday ?? 0) : 0;
@@ -58,7 +64,8 @@ export function countCredits(meter: CreditMeter | null, storageUsed: number, now
       .filter(([, need]) => need > 0)
       .map(([family, need]) => Math.floor(((limits[family] ?? Infinity) - (used[family] ?? 0)) / need)),
   );
-  const storage = Math.floor((STORAGE_ROOM - storageUsed) / (meter?.recapBytes || GUESSED_RECAP_BYTES));
+  const room = (space?.limit ?? FREE_STORAGE) * USABLE_SHARE - (space?.used ?? 0);
+  const storage = Math.floor(room / (meter?.recapBytes || GUESSED_RECAP_BYTES));
   const left = Math.max(0, Math.min(allowance, storage));
   const total = made + left;
   return {

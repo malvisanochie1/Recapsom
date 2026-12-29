@@ -80,7 +80,7 @@ describe('a studio on GitHub', () => {
     const path = `.github/workflows/${FREE_STORAGE_WORKFLOW_FILE}`;
     github.files.set(path, 'run: docker run ghcr.io/malvisanochie1/recapsom-engine:latest free-storage');
     await syncStudioWorkflows('token', REPO);
-    expect(github.files.get(path)).toContain('everything');
+    expect(github.files.get(path)).toContain('until');
   });
 
   it('is never touched when it is the owner’s own project', async () => {
@@ -90,9 +90,9 @@ describe('a studio on GitHub', () => {
   });
 
   it('gets a missing job added, then started with what was asked', async () => {
-    await startStudioWorkflow('token', REPO, FREE_STORAGE_WORKFLOW_FILE, { everything: 'true' });
+    await startStudioWorkflow('token', REPO, FREE_STORAGE_WORKFLOW_FILE, { until: '20' });
     expect(github.started).toEqual([
-      { file: FREE_STORAGE_WORKFLOW_FILE, ref: 'main', inputs: { everything: 'true' } },
+      { file: FREE_STORAGE_WORKFLOW_FILE, ref: 'main', inputs: { until: '20' } },
     ]);
   });
 

@@ -228,10 +228,10 @@ const FREE_STORAGE_WORKFLOW = `name: Free up storage
 on:
   workflow_dispatch:
     inputs:
-      everything:
-        description: Also delete videos that are only in storage
-        type: boolean
-        default: false
+      until:
+        description: Delete everything finished up to this moment, in seconds since 1970 (0 only lists what is stored)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -245,13 +245,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Clear videos already sent to Telegram, and leftovers
+      - name: Delete what was approved, and leftovers
         env:
 ${SECRET_ENV}
-          EVERYTHING: \${{ inputs.everything && '--everything' || '' }}
+          UNTIL: \${{ inputs.until }}
         run: |
           set -o pipefail
-          ${ENGINE} free-storage $EVERYTHING ${KEEP_OUTPUT}
+          approved=()
+          if [ -n "$UNTIL" ]; then approved=(--until "$UNTIL"); fi
+          ${ENGINE} free-storage "\${approved[@]}" ${KEEP_OUTPUT}
 ${REPORT_STEP}`;
 
 export const FREE_STORAGE_WORKFLOW_FILE = 'free-storage.yml';

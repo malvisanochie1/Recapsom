@@ -1,4 +1,4 @@
-import { ServiceError } from '@/lib/http';
+import { ServiceError, storageFull, StorageFullError } from '@/lib/http';
 
 import { objectUrl, xmlValues, type B2Session } from './b2.api.web';
 import type { UploadProgress } from './movie-rules';
@@ -36,9 +36,12 @@ async function s3(session: B2Session, url: string, init: RequestInit): Promise<R
     try {
       const response = await session.client.fetch(url, init);
       if (response.ok) return response;
+      const full = storageFull('Backblaze', await response.text());
+      if (full) throw full;
       lastStatus = response.status;
       if (response.status < 500 && response.status !== 429) break;
-    } catch {
+    } catch (error) {
+      if (error instanceof StorageFullError) throw error;
       lastStatus = 0;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000 * (attempt + 1)));

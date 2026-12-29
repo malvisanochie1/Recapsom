@@ -1,7 +1,18 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Ban, Check, Copy, Crosshair, Download, Link2Off, Play, Send, Square, Trash2 } from 'lucide-react-native';
+import {
+  Ban,
+  Check,
+  Copy,
+  Crosshair,
+  Download,
+  Link2Off,
+  Play,
+  Send,
+  Square,
+  Trash2,
+} from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
@@ -30,6 +41,7 @@ import { caption } from '@/features/posting/platforms';
 import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 import { downloadUrl } from '@/features/storage/b2.api';
+import { StorageCard } from '@/features/storage/components/StorageCard';
 import { switchOffLink } from '@/features/storage/links';
 import { errorMessage } from '@/lib/http';
 import { cn } from '@/lib/cn';
@@ -106,14 +118,20 @@ function Downloads({
       const outcome = await saveVideo(url, downloadName(result, movieTitle, recaps, kind), setProgress);
       setNote(
         outcome === 'saved'
-          ? { text: `Saved: ${VIDEO_LABELS[kind]} is in the Recapsom folder (and the Recapsom album in your gallery).`, isError: false }
+          ? {
+              text: `Saved: ${VIDEO_LABELS[kind]} is in the Recapsom folder (and the Recapsom album in your gallery).`,
+              isError: false,
+            }
           : IS_IPHONE_WEB
             ? { text: 'Tap “Download” on iPhone’s question. It saves to Files → Downloads.', isError: false }
             : null,
       );
     } catch (error) {
       setNote({
-        text: error instanceof SaveVideoError ? error.message : 'The download couldn’t finish just now. Try again in a minute.',
+        text:
+          error instanceof SaveVideoError
+            ? error.message
+            : 'The download couldn’t finish just now. Try again in a minute.',
         isError: true,
       });
     } finally {
@@ -138,7 +156,9 @@ function Downloads({
           />
         ))}
       </View>
-      {note ? <Text className={`text-sm ${note.isError ? 'text-danger' : 'text-muted'}`}>{note.text}</Text> : null}
+      {note ? (
+        <Text className={`text-sm ${note.isError ? 'text-danger' : 'text-muted'}`}>{note.text}</Text>
+      ) : null}
     </View>
   );
 }
@@ -309,7 +329,10 @@ export default function JobScreen() {
     <Screen header={<Header title={job?.title ?? 'Recap'} />} footer={<DeleteRecap id={id} />}>
       <Appear>
         <Card className="gap-5">
-          <StatusPill label={stageLabel(data?.stage, data?.recap, data?.of)} tone={stageTone(data?.stage)} />
+          <StatusPill
+            label={stageLabel(endedRun ? 'failed' : data?.stage, data?.recap, data?.of)}
+            tone={stageTone(endedRun ? 'failed' : data?.stage)}
+          />
           {stage === 'failed' || endedRun ? (
             <StoppedJob
               id={id}
@@ -330,11 +353,7 @@ export default function JobScreen() {
             <Progress stage={stage} />
           )}
           {isRunning && job ? (
-            <StopRecap
-              id={id}
-              createdAt={job.createdAt}
-              onStopped={() => void studioRun.refetch()}
-            />
+            <StopRecap id={id} createdAt={job.createdAt} onStopped={() => void studioRun.refetch()} />
           ) : null}
           {stage === 'queued' && job ? (
             <StudioLive
@@ -347,8 +366,8 @@ export default function JobScreen() {
           {isError ? <Button label="Try again" variant="secondary" onPress={() => void refetch()} /> : null}
           {isRunning ? (
             <Text variant="muted">
-              It’s running in your studio now, so you can close the app. Finished recaps wait here (and
-              arrive on Telegram if you set it up).
+              It’s running in your studio now, so you can close the app. Finished recaps wait here (and arrive
+              on Telegram if you set it up).
             </Text>
           ) : null}
         </Card>
@@ -396,7 +415,12 @@ function StopRecap({ id, createdAt, onStopped }: { id: string; createdAt: number
         <View className="gap-3">
           <Text>Stop this recap? Whatever it already finished is kept, and you can resume it later.</Text>
           <View className="flex-row gap-3">
-            <Button label="Keep going" variant="secondary" className="flex-1" onPress={() => setState('idle')} />
+            <Button
+              label="Keep going"
+              variant="secondary"
+              className="flex-1"
+              onPress={() => setState('idle')}
+            />
             <Button label="Stop" variant="danger" className="flex-1" onPress={() => void stop()} />
           </View>
         </View>
@@ -456,9 +480,7 @@ function StoppedJob({
   return (
     <View className="gap-3">
       <Text className="text-danger">{text}</Text>
-      {isStorageFull ? (
-        <Button label="Free up storage" variant="secondary" onPress={() => router.push('/(tabs)/settings')} />
-      ) : null}
+      {isStorageFull ? <StorageCard /> : null}
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
       <Button
         label={isWaiting ? `Resume after ${REFILL_TIME.format(refillAt)}` : 'Resume'}
@@ -556,7 +578,7 @@ function StudioLive({
       </Text>
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
       {isStopped || isMissing ? (
-          <Button label="Start again" onPress={() => void restart()} loading={isBusy} />
+        <Button label="Start again" onPress={() => void restart()} loading={isBusy} />
       ) : null}
     </View>
   );
@@ -589,7 +611,10 @@ function DeleteRecap({ id }: { id: string }) {
   }
   return (
     <View className="gap-3">
-      <Text className="text-sm text-danger">Delete this recap from your list? This can't be undone.</Text>
+      <Text className="text-sm text-danger">
+        Delete this recap from your list? This can't be undone. Its videos stay in your storage until you free
+        it up.
+      </Text>
       {error ? <Text className="text-sm text-danger">{error}</Text> : null}
       <View className="flex-row gap-3">
         <View className="flex-1">

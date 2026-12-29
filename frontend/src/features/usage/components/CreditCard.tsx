@@ -25,7 +25,7 @@ export function CreditCard() {
       : `${data.left} more ${data.left === 1 ? 'recap' : 'recaps'} today`;
   const note =
     data.limitedBy === 'storage'
-      ? 'Storage is what runs out first. Free up storage in Settings to make more.'
+      ? 'Storage is what runs out first. Free up storage to make more.'
       : `Fills up again at ${clock(data.resetsAt)}. Counted as 10-minute recaps; longer ones use more, and a new movie uses a little extra the first time.`;
 
   return (

@@ -510,6 +510,9 @@ async function readJson<T>(auth: StorageAuth, name: string, bucket = studio().b2
   return response.ok ? ((await response.json()) as T) : null;
 }
 
+/** Backblaze says the account can hold no more. The way out is deleting something, never checking a key. */
+class StorageFull extends Error {}
+
 /** Writes small JSON files to the private bucket with the native B2 API. */
 async function storeJson(files: Record<string, unknown>): Promise<void> {
   const auth = await storageAuth();
@@ -549,10 +552,14 @@ async function storeJson(files: Record<string, unknown>): Promise<void> {
       },
       body,
     });
-    if (!response.ok)
+    if (!response.ok) {
+      if (/storage[ _]cap/i.test(await response.text())) throw new StorageFull();
       throw new Error(`storage refused ${name} (${response.status})`);
+    }
   }
 }
+
+class StudioOutdated extends Error {}
 
 async function dispatch(
   workflow: string,
@@ -572,6 +579,8 @@ async function dispatch(
       signal: AbortSignal.timeout(15_000),
     },
   );
+  // GitHub answers 422 when the studio's own copy of the job is older than what it is asked to do.
+  if (response.status === 422) throw new StudioOutdated();
   if (!response.ok)
     throw new Error(`GitHub refused to start ${workflow} (${response.status})`);
 }
@@ -932,20 +941,132 @@ async function resumeLatest(): Promise<string> {
   return "Nothing to resume: every recent recap finished.";
 }
 
+// ---------- Storage ----------
+
+/** Something finished in storage: a recap, or a movie the person uploaded that no unfinished recap needs. */
+interface StoredItem {
+  title: string;
+  bytes: number;
+  /** When it was finished, in seconds. */
+  made: number;
+  inTelegram: boolean;
+  isMovie: boolean;
+}
+
+interface StorageUsage {
+  used: number;
+  limit: number;
+  updated: number;
+  /** Everything that may be deleted, oldest first. Missing until the studio has listed it once. */
+  items?: StoredItem[];
+  /** How many of the oldest items make enough room. */
+  oldest?: number;
+}
+
+type Amount = "oldest" | "all";
+
+const MAX_NAMES = 20;
+
+async function storageUsage(): Promise<StorageUsage | null> {
+  return await readJson<StorageUsage>(await storageAuth(), "storage/usage.json");
+}
+
+function gigabytes(bytes: number): string {
+  return `${Number((bytes / 1e9).toFixed(1))} GB`;
+}
+
 /** How full the free storage is, as last measured by a job or a clean-up. */
 async function storageLine(): Promise<string> {
-  const usage = await readJson<{
-    used: number;
-    limit: number;
-    updated: number;
-  }>(await storageAuth(), "storage/usage.json");
+  const usage = await storageUsage();
   if (!usage) return "Storage use not measured yet.";
   const share = Math.round((usage.used / usage.limit) * 100);
   return (
-    `Storage: ${(usage.used / 1e9).toFixed(1)} of ${(usage.limit / 1e9).toFixed(0)} GB used (${share}%), ` +
+    `Storage: ${gigabytes(usage.used)} of ${gigabytes(usage.limit)} used (${share}%), ` +
     `measured ${ago(usage.updated)}.` +
-    (share >= 80 ? " Almost full: say “free up storage”." : "")
+    (share >= 75 ? " Nearly full: say “free up storage”." : "")
   );
+}
+
+/** What one choice would delete, by the same rules as the app (frontend/src/features/storage/free-up.ts). */
+function toDelete(usage: StorageUsage, amount: Amount): StoredItem[] {
+  const items = usage.items ?? [];
+  return amount === "all" ? items : items.slice(0, usage.oldest ?? 0);
+}
+
+function total(items: StoredItem[]): string {
+  return gigabytes(items.reduce((sum, item) => sum + item.bytes, 0));
+}
+
+/** Asks what to delete, or with an amount already said, shows those by name and asks for a yes. */
+async function askWhatToDelete(amount?: Amount): Promise<void> {
+  const usage = await storageUsage();
+  if (!usage?.items) {
+    await clearStorage("0");
+    return say("Let me look at what is stored first. I'll ask you what to delete in about a minute.");
+  }
+  if (!usage.items.length) {
+    return say(`${await storageLine()}\nNothing finished is stored, so there is nothing to delete.`);
+  }
+  const chosen = amount ? toDelete(usage, amount) : [];
+  if (chosen.length) return confirmDelete(chosen);
+
+  const oldest = toDelete(usage, "oldest");
+  const choices: Button[][] = [];
+  if (oldest.length && oldest.length < usage.items.length) {
+    const label = oldest.length === 1 ? "The oldest one" : `The oldest ${oldest.length}`;
+    choices.push([{ text: `${label} (${total(oldest)})`, callback_data: "free:oldest" }]);
+  }
+  choices.push(
+    [{ text: `Everything finished (${total(usage.items)})`, callback_data: "free:all" }],
+    [{ text: "Keep everything", callback_data: "free:keep" }],
+  );
+  const room = oldest.length ? "" : `\nThere is still room: ${gigabytes(usage.limit - usage.used)} free.`;
+  await say(
+    `📦 ${gigabytes(usage.used)} of ${gigabytes(usage.limit)} used.${room}\n` +
+      "What should I delete? You'll see the names before anything goes.",
+    choices,
+  );
+}
+
+async function confirmDelete(items: StoredItem[]): Promise<void> {
+  const names = items.slice(0, MAX_NAMES).map((item) => {
+    const date = new Date(item.made * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const name = item.isMovie ? `${item.title}, the movie you uploaded` : item.title;
+    return `• ${name} · ${date} · ${gigabytes(item.bytes)}`;
+  });
+  if (items.length > MAX_NAMES) names.push(`• and ${items.length - MAX_NAMES} more`);
+  const onlyThere = items.filter((item) => !item.inTelegram).length;
+  const which = onlyThere === items.length ? "These are" : `${onlyThere} of these ${onlyThere === 1 ? "is" : "are"}`;
+  const warning = onlyThere
+    ? `⚠️ ${which} only in your storage. Once deleted, they can't be brought back, so download any you want first.`
+    : "The videos already sent to this chat stay here.";
+  await say(`This deletes ${total(items)}:\n${names.join("\n")}\n\n${warning}\n\nDelete them?`, [
+    // The moment the newest of these was finished: exactly these are approved, and nothing finished later.
+    [{ text: "Yes, delete these", callback_data: `free:go:${items.at(-1)!.made}` }],
+    [{ text: "No, keep them", callback_data: "free:keep" }],
+  ]);
+}
+
+/** Has the studio delete everything finished up to the approved moment; "0" only lists what is stored. */
+async function clearStorage(until: string): Promise<void> {
+  await dispatch("free-storage.yml", { until });
+}
+
+async function onStorageButton(value: string): Promise<void> {
+  if (value === "keep") return say("Okay, nothing was deleted.");
+  const approved = value.match(/^go:(\d{9,11})$/)?.[1];
+  if (!approved) return askWhatToDelete(value === "oldest" || value === "all" ? value : undefined);
+  await clearStorage(approved);
+  await say("Deleting now. I'll tell you when it's done, in a few minutes.");
+}
+
+/** A clear wish to make room, understood even when the assistant can't be reached. */
+const ASKS_TO_FREE_UP =
+  /\b(free (up|my|the|some|more)|clear|clean|empty)\b.*\b(storage|space|room|account|backblaze)\b|\bdelete\b.*\b(storage|space)\b/i;
+
+function saidAmount(text: string): Amount | undefined {
+  if (/\b(all|everything)\b/i.test(text)) return "all";
+  return /\b(old|older|oldest)\b/i.test(text) ? "oldest" : undefined;
 }
 
 // Same rules as the app's credits (frontend/src/features/usage/credits.ts), so both always agree.
@@ -955,7 +1076,8 @@ const GUESSED_PER_RECAP: Record<string, number> = {
   "flash-lite": 20,
 };
 const GUESSED_RECAP_BYTES = 0.8e9;
-const STORAGE_ROOM = 10e9 * 0.95;
+const FREE_STORAGE = 10e9;
+const USABLE_SHARE = 0.95;
 
 interface CreditMeter {
   day?: string;
@@ -977,7 +1099,7 @@ async function creditsLine(): Promise<string> {
   const auth = await storageAuth();
   const [meter, usage] = await Promise.all([
     readJson<CreditMeter>(auth, "usage/meter.json").catch(() => null),
-    readJson<{ used: number }>(auth, "storage/usage.json").catch(() => null),
+    readJson<StorageUsage>(auth, "storage/usage.json").catch(() => null),
   ]);
   const now = new Date();
   const isToday = meter?.day === pacificDay(now);
@@ -995,7 +1117,7 @@ async function creditsLine(): Promise<string> {
       ),
   );
   const storage = Math.floor(
-    (STORAGE_ROOM - (usage?.used ?? 0)) /
+    ((usage?.limit ?? FREE_STORAGE) * USABLE_SHARE - (usage?.used ?? 0)) /
       (meter?.recapBytes || GUESSED_RECAP_BYTES),
   );
   const left = Math.max(0, Math.min(allowance, storage));
@@ -1113,11 +1235,6 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
       ],
     },
   });
-}
-
-async function freeUpStorage(): Promise<string> {
-  await dispatch("free-storage.yml", {});
-  return "Clearing recaps whose videos are already in this chat; those stay here. Any that are only in your storage are kept. I'll report when it's done, in a few minutes.";
 }
 
 /** How many recaps the studio is making right now and how many wait their turn, from GitHub itself. */
@@ -1255,7 +1372,7 @@ type Action = (typeof ACTIONS)[number];
 interface Plan {
   reply: string;
   action: Action;
-  settings: Partial<Draft> & { noteAdd?: string; recapTitle?: string };
+  settings: Partial<Draft> & { noteAdd?: string; recapTitle?: string; clear?: Amount };
 }
 
 const BRAIN = `You are the Recapsom assistant inside the user's own Telegram chat. Recapsom is their personal studio that \
@@ -1280,9 +1397,10 @@ narration speed 1.0 to 2.0, or each voice's own; faster speed tells more story i
 You can do these actions: "voices" sends a sample of every voice as audio, each with a button to pick it; "status" (you already see live status \
 below, so just answer); "trending" shows the complete movies gaining the most YouTube views now (Nigeria, India, US, worldwide; 3 or 7 days), \
 use it whenever he asks what's trending or for a movie to recap; "suggest" asks for recent Hollywood releases (web picks); "update" changes the setup being prepared \
-(use settings); "start" starts the prepared recap; "free_storage" makes room in storage when it is full or he asks: it clears recaps whose videos were \
-already sent to this chat and keeps any that are only in storage (those can be deleted in the app, Settings, Storage; \
-movie studies and settings are kept); "resume" continues the latest recap that stopped or failed \
+(use settings); "start" starts the prepared recap; "free_storage" makes room in storage when it is full or he asks, by deleting finished recaps: he is \
+shown the names and asked to confirm, so never say it is done or name what goes yourself (settings.clear "oldest" when he \
+wants old ones gone, "all" when he wants everything gone, otherwise leave it out and he is asked; movie studies and \
+settings are always kept); "resume" continues the latest recap that stopped or failed \
 (finished recaps are kept, only the rest is redone); "revoice" makes the latest finished recap again in another \
 voice (settings.voice required) keeping the same scripts, so no new writing (about 1.5 to 2 hours); "kit" sends the \
 ready-to-post titles, full YouTube description with chapters, tags and captions for a finished recap (use it whenever \
@@ -1301,8 +1419,8 @@ first decide whether these actions and settings can do it. If yes, do it and say
 happen. If not, say plainly that Recapsom can't do that yet and offer the closest thing it can do. Never pretend \
 something was done.
 
-Storage: the free plan holds 10 GB. When a recap stopped because storage is full, explain that simply and \
-offer to free it up, then resume.
+Storage: the free plan holds 10 GB. When a recap stopped because storage is full, choose "free_storage"; once \
+room is made, "resume" continues it.
 
 When he asks what is happening or what is next, describe the newest run in the live status: its step and \
 percentage, and what comes after it. Never offer to resume a run that the live status shows as still running.
@@ -1313,7 +1431,7 @@ results: use only the live status below. Only choose "start" when he clearly ask
 complete. If he asks something you cannot do, say so simply. Reply with only a JSON object: \
 {"reply": str, "action": one of the actions, "settings": {"title"?: str, "recaps"?: int, "minutes"?: int, \
 "language"?: str, "captions"?: str, "voice"?: str, "speed"?: number or "own", "noteAdd"?: str (only real guidance \
-for the writing, never questions), "recapTitle"?: str}}.`;
+for the writing, never questions), "recapTitle"?: str, "clear"?: "oldest" or "all"}}.`;
 
 /** Lets the assistant read the message with the live state, and pick a reply and an action. */
 async function think(text: string, draft: Draft): Promise<Plan | null> {
@@ -1356,6 +1474,7 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     if (raw.speed === "own") settings.speed = null;
     if (typeof raw.noteAdd === "string" && raw.noteAdd.trim())
       settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
+    if (raw.clear === "oldest" || raw.clear === "all") settings.clear = raw.clear;
     if (typeof raw.recapTitle === "string" && raw.recapTitle.trim())
       settings.recapTitle = raw.recapTitle.trim().slice(0, 200);
     const text_ = String(parsed.reply ?? "")
@@ -1404,7 +1523,7 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
       await say(await resumeLatest());
       return;
     case "free_storage":
-      await say(await freeUpStorage());
+      await askWhatToDelete(plan.settings.clear);
       return;
     case "cancel":
       await clearDraft();
@@ -1425,7 +1544,7 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
       await say(await postingKit(plan.settings.recapTitle));
       return;
     case "update": {
-      const { noteAdd, ...settings } = plan.settings;
+      const { noteAdd, clear: _clear, ...settings } = plan.settings;
       draft = merge(draft, settings, noteAdd ?? "");
       await saveDraft(draft);
       break;
@@ -1461,7 +1580,9 @@ async function onMessage(message: Message): Promise<void> {
   if (/^\/storage\b/i.test(text)) return say(await storageLine());
   if (/^\/credits\b/i.test(text)) return say(await creditsLine());
   if (/^\/trending\b/i.test(text)) return sendTrending("3d", "NG");
-  if (/^\/freeup\b/i.test(text)) return say(await freeUpStorage());
+  const isPlainText = !file && !/https:/i.test(text);
+  if (/^\/freeup\b/i.test(text) || (isPlainText && ASKS_TO_FREE_UP.test(text)))
+    return askWhatToDelete(saidAmount(text));
   if (/^\/voices\b/i.test(text)) {
     const waiting = await loadDraft();
     return sendVoiceSamples(
@@ -1586,6 +1707,7 @@ async function onButton(query: ButtonPress): Promise<void> {
       ["NG", "IN", "US", "World"].includes(region ?? "") ? region! : "NG",
     );
   }
+  if (key === "free") return onStorageButton(value);
   if (key === "hear") {
     // The samples carry their own Use buttons, so the question is not asked again underneath them.
     return sendVoiceSamples(
@@ -1598,6 +1720,12 @@ async function onButton(query: ButtonPress): Promise<void> {
     try {
       await startJob(draft);
     } catch (error) {
+      if (error instanceof StorageFull) {
+        await say("Your storage is full, so I couldn't start it. Your setup is kept: make room, then tap Start again.", [
+          [{ text: "Start ▶️", callback_data: "start" }],
+        ]);
+        return askWhatToDelete();
+      }
       console.log(
         `start failed: ${error instanceof Error ? error.message : "unknown"}`,
       );
@@ -1722,8 +1850,18 @@ Deno.serve(async (request) => {
     if (chat && String(chat.id) === owner.chatId && chat.type === "private") {
       handling = owner;
       await current.run(owner, async () => {
-        if (query) await onButton(query);
-        else if (message) await onMessage(message);
+        try {
+          if (query) await onButton(query);
+          else if (message) await onMessage(message);
+        } catch (error) {
+          // Silence would leave the person waiting for an answer that never comes.
+          await say(
+            error instanceof StudioOutdated
+              ? "Your studio needs a small update first. Open the Recapsom app once, then ask me again."
+              : "Something went wrong on my side, not yours. Try again in a few minutes.",
+          );
+          throw error;
+        }
       });
     }
   } catch (error) {

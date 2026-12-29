@@ -2,10 +2,10 @@ name: Free up storage
 on:
   workflow_dispatch:
     inputs:
-      everything:
-        description: Also delete videos that are only in storage
-        type: boolean
-        default: false
+      until:
+        description: Delete everything finished up to this moment, in seconds since 1970 (0 only lists what is stored)
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency: { group: free-storage, cancel-in-progress: false }
@@ -20,7 +20,7 @@ jobs:
         with:
           token: ${{ secrets.ENGINE_REPO_TOKEN }}
 
-      - name: Clear videos already sent to Telegram, and leftovers
+      - name: Delete what was approved, and leftovers
         env:
           B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
           B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
@@ -29,5 +29,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          EVERYTHING: ${{ inputs.everything && '--everything' || '' }}
-        run: recapsom free-storage $EVERYTHING
+          UNTIL: ${{ inputs.until }}
+        run: |
+          approved=()
+          if [ -n "$UNTIL" ]; then approved=(--until "$UNTIL"); fi
+          recapsom free-storage "${approved[@]}"

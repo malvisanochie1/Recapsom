@@ -1,62 +1,27 @@
-import { useQuery } from '@tanstack/react-query';
 import { HardDrive, Trash2 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
-import { loadValues } from '@/features/setup/keys.store';
-import { errorMessage } from '@/lib/http';
 import { palette } from '@/theme';
 
-import { describeFreeUp, gigabytes, namesOnlyHere } from '../free-up';
-import { fetchUsage, freeUpStorage } from '../space.api';
+import {
+  describeItem,
+  gigabytes,
+  isNearlyFull,
+  planFreeUp,
+  usedShare,
+  warnBeforeDelete,
+  type FreeUpPlan,
+  type StorageUsage,
+} from '../free-up';
+import { useFreeUp } from '../use-free-up';
 
-/** What the person is being asked to confirm: the usual clean-up, or also the recaps that exist nowhere else. */
-type Asking = 'usual' | 'everything' | null;
-
-/** How full the free storage is, and a confirmed clean-up that never deletes someone's only copy unasked. */
+/** How full the free storage is, and the way to clear it: what goes is shown by name and confirmed first. */
 export function StorageCard() {
-  const { data, refetch } = useQuery({
-    queryKey: ['storage-usage'],
-    queryFn: fetchUsage,
-    staleTime: 10 * 60_000,
-  });
-  const [asking, setAsking] = useState<Asking>(null);
-  const [isBusy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
-  const [hasTelegram, setHasTelegram] = useState(false);
-
-  useEffect(() => {
-    void loadValues().then((values) =>
-      setHasTelegram(Boolean(values.telegramToken && values.telegramChatId)),
-    );
-  }, []);
-
-  const free = async (everything: boolean) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await freeUpStorage({ everything });
-      setAsking(null);
-      setMessage({
-        text: hasTelegram
-          ? 'Clearing now. Telegram tells you when it is done, in a few minutes.'
-          : 'Clearing now. It takes a few minutes.',
-        isError: false,
-      });
-      setTimeout(() => void refetch(), 5 * 60_000);
-    } catch (caught) {
-      setMessage({ text: errorMessage(caught), isError: true });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const share = data ? Math.min(1, data.used / data.limit) : 0;
-  const onlyHere = namesOnlyHere(data);
+  const { usage, step, plan, message, isBusy, open, choose, close, confirm } = useFreeUp();
   return (
     <Card className="gap-3">
       <View className="flex-row items-center gap-3">
@@ -64,65 +29,95 @@ export function StorageCard() {
         <Text variant="title" className="flex-1">
           Storage
         </Text>
-        {data ? <Text variant="muted">{`${gigabytes(data.used)} of ${gigabytes(data.limit)}`}</Text> : null}
+        {usage ? (
+          <Text variant="muted">{`${gigabytes(usage.used)} of ${gigabytes(usage.limit)}`}</Text>
+        ) : null}
       </View>
-      {data ? <ProgressBar value={share} /> : null}
-      <Text variant="muted">
-        {share >= 0.8
-          ? 'Almost full. New recaps may not fit until you free up space.'
-          : 'Finished videos are kept here for the watch link and zoom edits. Download the ones you want to keep.'}
-      </Text>
+      {usage ? <ProgressBar value={usedShare(usage)} /> : null}
+      {step === 'closed' ? (
+        <Text variant="muted">
+          {isNearlyFull(usage)
+            ? 'Nearly full. New recaps may not fit until you delete some old ones.'
+            : 'Finished videos are kept here for the watch link and zoom edits.'}
+        </Text>
+      ) : null}
+      {step === 'listing' ? (
+        <Text className="text-sm">Looking at what is stored. This takes about a minute.</Text>
+      ) : null}
       {message ? (
         <Text className={message.isError ? 'text-sm text-danger' : 'text-sm text-gold'}>{message.text}</Text>
       ) : null}
-      {asking === null ? (
+      {step === 'closed' || step === 'listing' ? (
+        <Button label="Free up storage" icon={Trash2} variant="secondary" onPress={open} loading={isBusy} />
+      ) : null}
+      {step === 'choosing' ? <Choices usage={usage} onChoose={choose} onClose={close} /> : null}
+      {plan ? <Confirm plan={plan} isBusy={isBusy} onConfirm={confirm} onClose={close} /> : null}
+    </Card>
+  );
+}
+
+function Choices({
+  usage,
+  onChoose,
+  onClose,
+}: {
+  usage: StorageUsage | null | undefined;
+  onChoose: (amount: 'oldest' | 'all') => void;
+  onClose: () => void;
+}) {
+  const oldest = planFreeUp(usage, 'oldest');
+  const all = planFreeUp(usage, 'all');
+  // When making room needs everything anyway, it is one choice, not two.
+  const isSame = oldest?.items.length === all?.items.length;
+  return (
+    <View className="gap-2">
+      <Text className="text-sm">
+        {all
+          ? 'What should be deleted? You see the names before anything goes.'
+          : 'Nothing finished is stored, so there is nothing to delete.'}
+      </Text>
+      {oldest && !isSame ? (
         <Button
-          label="Free up storage"
-          icon={Trash2}
+          label={`The oldest ${oldest.items.length === 1 ? 'one' : oldest.items.length} (${gigabytes(oldest.bytes)})`}
           variant="secondary"
-          onPress={() => setAsking('usual')}
+          onPress={() => onChoose('oldest')}
         />
       ) : null}
-      {asking === 'usual' ? (
-        <View className="gap-2">
-          <Text className="text-sm">{describeFreeUp(data)}</Text>
-          <Button
-            label="Yes, free up storage"
-            icon={Trash2}
-            variant="danger"
-            onPress={() => void free(false)}
-            loading={isBusy}
-          />
-          {onlyHere.length ? (
-            <Button
-              label="Delete the ones that are only here too"
-              variant="ghost"
-              onPress={() => setAsking('everything')}
-              disabled={isBusy}
-            />
-          ) : null}
-          <Button label="Keep them" variant="ghost" onPress={() => setAsking(null)} disabled={isBusy} />
-        </View>
+      {all ? (
+        <Button
+          label={`Everything finished (${gigabytes(all.bytes)})`}
+          variant="secondary"
+          onPress={() => onChoose('all')}
+        />
       ) : null}
-      {asking === 'everything' ? (
-        <View className="gap-2">
-          <Text className="text-sm">
-            This also deletes the recaps below. Their videos are nowhere else, so once deleted they can’t be
-            brought back. Download any you want first.
-          </Text>
-          {onlyHere.map((title, index) => (
-            <Text key={`${index}-${title}`} className="text-sm text-gold">{`• ${title}`}</Text>
-          ))}
-          <Button
-            label="Delete these for good"
-            icon={Trash2}
-            variant="danger"
-            onPress={() => void free(true)}
-            loading={isBusy}
-          />
-          <Button label="Keep them" variant="ghost" onPress={() => setAsking(null)} disabled={isBusy} />
-        </View>
-      ) : null}
-    </Card>
+      <Button label={all ? 'Keep everything' : 'Close'} variant="ghost" onPress={onClose} />
+    </View>
+  );
+}
+
+function Confirm({
+  plan,
+  isBusy,
+  onConfirm,
+  onClose,
+}: {
+  plan: FreeUpPlan;
+  isBusy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <View className="gap-2">
+      <Text className="text-sm">{`This deletes ${gigabytes(plan.bytes)}:`}</Text>
+      {plan.items.map((item) => (
+        <Text
+          key={`${item.made}-${item.title}`}
+          className="text-sm text-gold"
+        >{`• ${describeItem(item)}`}</Text>
+      ))}
+      <Text className="text-sm">{warnBeforeDelete(plan)}</Text>
+      <Button label="Yes, delete these" icon={Trash2} variant="danger" onPress={onConfirm} loading={isBusy} />
+      <Button label="Keep them" variant="ghost" onPress={onClose} disabled={isBusy} />
+    </View>
   );
 }

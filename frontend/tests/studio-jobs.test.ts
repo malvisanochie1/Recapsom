@@ -109,16 +109,16 @@ describe('the jobs a studio gets', () => {
 });
 
 describe('the free up storage job', () => {
-  const command = async (everything: string) => {
+  const command = async (until: string) => {
     const job = (await studioJobs()).find(({ file }) => file === 'free-storage.yml');
     if (!job) throw new Error('missing');
-    return runStep(job.steps[0], { EVERYTHING: everything }, SHOW_COMMAND);
+    return runStep(job.steps[0], { UNTIL: until }, SHOW_COMMAND);
   };
 
-  it('keeps the only copies unless it was asked for everything', async () => {
+  it('deletes up to the approved moment, and without one asks for nothing more', async () => {
     expect(await command('')).toMatch(/recapsom-engine:latest free-storage\s*$/);
-    expect(await command('--everything')).toMatch(/free-storage --everything\s*$/);
+    expect(await command('1798000000')).toMatch(/free-storage --until 1798000000\s*$/);
     const job = (await studioJobs()).find(({ file }) => file === 'free-storage.yml');
-    expect(job?.workflow.on.workflow_dispatch?.inputs?.everything.default).toBe(false);
+    expect(job?.workflow.on.workflow_dispatch?.inputs?.until.default).toBe('');
   });
 });

@@ -1,8 +1,12 @@
-/** Finished recaps in storage that share where else their videos are. */
-export interface StoredRecaps {
-  recaps: number;
+/** Something finished in storage: a recap, or a movie the person uploaded that no unfinished recap needs. */
+export interface StoredItem {
+  title: string;
   bytes: number;
-  titles: string[];
+  /** When it was finished, in seconds. */
+  made: number;
+  /** Its videos were also sent to the person's Telegram as files. */
+  inTelegram: boolean;
+  isMovie: boolean;
 }
 
 export interface StorageUsage {
@@ -10,39 +14,75 @@ export interface StorageUsage {
   limit: number;
   videos: number;
   updated: number;
-  /** Recaps whose videos were sent to the person's Telegram as files. Missing in a measure from an older engine. */
-  inTelegram?: StoredRecaps;
-  /** Recaps whose videos exist only in storage. */
-  onlyHere?: StoredRecaps;
+  /** Everything that may be deleted, oldest first. Missing until the studio has listed it once. */
+  items?: StoredItem[];
+  /** How many of the oldest items make enough room for a new movie and a few recaps. */
+  oldest?: number;
 }
+
+export type Amount = 'oldest' | 'all';
+
+/** What one choice would delete. `until` is what gets approved: nothing finished later is ever touched. */
+export interface FreeUpPlan {
+  items: StoredItem[];
+  bytes: number;
+  until: number;
+  /** How many of them exist nowhere else. */
+  onlyHere: number;
+}
+
+/** Something asked of the studio: 0 lists what is stored, a moment deletes everything finished by then. */
+export interface Request {
+  at: number;
+  until: number;
+}
+
+const NEARLY_FULL = 0.75;
 
 export function gigabytes(bytes: number): string {
   return `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
-function count(recaps: number): string {
-  return recaps === 1 ? '1 recap' : `${recaps} recaps`;
+export function usedShare(usage: StorageUsage | null | undefined): number {
+  return usage?.limit ? Math.min(1, usage.used / usage.limit) : 0;
 }
 
-/** What "Free up storage" will do, said before it is done: what goes, and what stays because it is the only copy. */
-export function describeFreeUp(usage: StorageUsage | null | undefined): string {
-  const { inTelegram, onlyHere } = usage ?? {};
-  if (!inTelegram || !onlyHere) {
-    return 'This deletes recaps whose videos were already sent to your Telegram. Recaps that are only in your storage are kept.';
-  }
-  const goes = inTelegram.recaps
-    ? `This deletes ${count(inTelegram.recaps)} whose videos are already in your Telegram (${gigabytes(inTelegram.bytes)}).`
-    : 'None of your recaps were sent to your Telegram as videos, so this only clears leftovers.';
-  const stays = onlyHere.recaps
-    ? ` It keeps ${count(onlyHere.recaps)} that ${onlyHere.recaps === 1 ? 'is' : 'are'} only here (${gigabytes(onlyHere.bytes)}).`
-    : '';
-  return `${goes}${stays} Watch links and zoom edits stop for what is deleted. Movie studies and settings are kept.`;
+export function isNearlyFull(usage: StorageUsage | null | undefined): boolean {
+  return usedShare(usage) >= NEARLY_FULL;
 }
 
-/** The recaps that would be lost for good, named one by one before the person can choose to delete them too. */
-export function namesOnlyHere(usage: StorageUsage | null | undefined): string[] {
-  const stored = usage?.onlyHere;
-  if (!stored?.recaps) return [];
-  const more = stored.recaps - stored.titles.length;
-  return more > 0 ? [...stored.titles, `and ${more} more`] : stored.titles;
+/** Null when there is nothing to delete that way. */
+export function planFreeUp(usage: StorageUsage | null | undefined, amount: Amount): FreeUpPlan | null {
+  const stored = usage?.items ?? [];
+  const items = amount === 'all' ? stored : stored.slice(0, usage?.oldest ?? 0);
+  const newest = items.at(-1);
+  if (!newest) return null;
+  return {
+    items,
+    bytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    until: newest.made,
+    onlyHere: items.filter((item) => !item.inTelegram).length,
+  };
+}
+
+/** Whether storage shows the studio did what was asked. It measures before it deletes, so a new measure alone isn't
+ *  proof of a clean-up: what was approved must be gone. */
+export function isAnswered(request: Request, usage: StorageUsage | null | undefined): boolean {
+  if (!usage?.items || usage.updated * 1000 < request.at) return false;
+  return request.until === 0 || !usage.items.some((item) => item.made <= request.until);
+}
+
+export function describeItem(item: StoredItem): string {
+  const date = new Date(item.made * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const name = item.isMovie ? `${item.title}, the movie you uploaded` : item.title;
+  return `${name} · ${date} · ${gigabytes(item.bytes)}${item.inTelegram ? ' · also in your Telegram' : ''}`;
+}
+
+/** Said before the person confirms, so nobody loses their only copy without knowing. */
+export function warnBeforeDelete({ items, onlyHere }: FreeUpPlan): string {
+  if (!onlyHere)
+    return 'The videos already sent to your Telegram stay there. Watch links and zoom edits stop.';
+  const which =
+    onlyHere === items.length ? 'These are' : `${onlyHere} of these ${onlyHere === 1 ? 'is' : 'are'}`;
+  return `${which} only in your storage. Once deleted, they can’t be brought back, so download any you want first.`;
 }

@@ -56,8 +56,8 @@ Actions you can take:
 - "status": how his recaps are doing (use the live state below to answer).
 - "credits": how many more recaps fit today.
 - "trending": movies gaining the most YouTube views now; settings.region NG, IN, US or World; settings.days 3 or 7.
-- "free_storage": make room in storage by clearing recaps whose videos were already sent to his Telegram; videos that
-  are only in storage are kept unless he picks them too (he confirms it in Settings).
+- "free_storage": make room in storage by deleting finished recaps, the oldest ones or all of them (he sees the names
+  and confirms on the Storage card).
 - "resume": continue the latest recap that stopped, keeping finished parts.
 - "revoice": make the latest finished recap again in another voice (settings.voice), same scripts, no new writing.
 - "voices": play the voice samples here so he can hear them.

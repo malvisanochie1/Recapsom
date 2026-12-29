@@ -22,6 +22,18 @@ function explain(service: string, status: number): string {
   return `${service} refused the request (error ${status}).`;
 }
 
+/** The one refusal that has nothing to do with a key: the storage can hold no more. */
+export function storageFull(service: string, reply: string): ServiceError | null {
+  if (!/storage[ _]cap/i.test(reply)) return null;
+  return new StorageFullError(service);
+}
+
+export class StorageFullError extends ServiceError {
+  constructor(service: string) {
+    super(service, 403, 'Your storage is full. Tap “Free up storage” on Home, then try again.');
+  }
+}
+
 export async function requestJson<T>(
   service: string,
   url: string,
@@ -38,8 +50,13 @@ export async function requestJson<T>(
   } finally {
     clearTimeout(timer);
   }
-  if (!response.ok) throw new ServiceError(service, response.status, explain(service, response.status));
   const text = await response.text();
+  if (!response.ok) {
+    throw (
+      storageFull(service, text) ??
+      new ServiceError(service, response.status, explain(service, response.status))
+    );
+  }
   return (text ? JSON.parse(text) : {}) as T;
 }
 

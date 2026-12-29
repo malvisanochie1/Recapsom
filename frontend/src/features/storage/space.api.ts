@@ -5,26 +5,30 @@ import { parseRepo } from '@/features/setup/checks';
 import { loadValues } from '@/features/setup/keys.store';
 
 import { readJson } from './b2.api';
-import type { StorageUsage } from './free-up';
+import type { FreeUpPlan, StorageUsage } from './free-up';
+
+export const USAGE_QUERY = ['storage-usage'];
 
 /** Last measured use of the free storage, written by every job and by each clean-up. */
 export async function fetchUsage(): Promise<StorageUsage | null> {
   return readJson<StorageUsage>(await storage(), 'storage/usage.json');
 }
 
-/**
- * Deletes recaps the person already has in Telegram, and leftovers. With `everything`, also the ones that exist only
- * in storage: only after the person saw their names and confirmed.
- */
-export async function freeUpStorage({ everything }: { everything: boolean }): Promise<void> {
+async function askStudio(until: number): Promise<void> {
   const values = await loadValues();
   const repo = parseRepo(values.githubRepo);
   if (!repo || !values.githubToken) throw new Error('Finish the GitHub step in Settings first.');
-  if (!everything) {
-    await startStudioWorkflow(values.githubToken, repo, FREE_STORAGE_WORKFLOW_FILE);
-    return;
-  }
   // A studio set up earlier can't be asked for this until its jobs are brought up to date.
   await syncStudioWorkflows(values.githubToken, repo);
-  await startStudioWorkflow(values.githubToken, repo, FREE_STORAGE_WORKFLOW_FILE, { everything: 'true' });
+  await startStudioWorkflow(values.githubToken, repo, FREE_STORAGE_WORKFLOW_FILE, { until: String(until) });
+}
+
+/** Has the studio list what is stored; it deletes only leftovers nothing uses. Takes about a minute. */
+export function listStorage(): Promise<void> {
+  return askStudio(0);
+}
+
+/** Deletes exactly what the person saw and approved. */
+export function freeUpStorage(plan: FreeUpPlan): Promise<void> {
+  return askStudio(plan.until);
 }

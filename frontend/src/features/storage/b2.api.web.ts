@@ -1,6 +1,6 @@
 import { AwsClient } from 'aws4fetch';
 
-import { ServiceError } from '@/lib/http';
+import { ServiceError, storageFull } from '@/lib/http';
 
 import { attachment } from './disposition';
 
@@ -112,6 +112,8 @@ async function send(session: B2Session, name: string, init: RequestInit): Promis
     const reply = await response.text().catch(() => '');
     const code = xmlValues(reply, 'Code')[0] ?? 'no code';
     const message = xmlValues(reply, 'Message')[0] ?? '';
+    const full = storageFull(SERVICE, reply);
+    if (full) throw full;
     throw new StorageOpenError(
       response.status,
       `${SERVICE} refused the request (error ${response.status}).`,

@@ -197,7 +197,7 @@ export async function act(plan: Plan): Promise<Reply> {
       case 'free_storage':
         // Deleting videos is never done straight from chat: it is confirmed on the Storage card.
         return {
-          text: 'This clears recaps whose videos are already in your Telegram. Videos that are only in your storage are kept unless you pick them too. Confirm it in Settings, Storage.',
+          text: 'Open Storage and choose: the oldest ones, or everything finished. You see the names before anything is deleted.',
           buttons: [{ label: 'Open Storage', route: '/settings' }],
         };
       case 'resume': {
