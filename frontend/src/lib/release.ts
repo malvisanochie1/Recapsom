@@ -3,3 +3,4 @@
  * own address, and studios connected there run the trial engine. Set at build time.
  */
 export const isTrial = process.env.EXPO_PUBLIC_TRIAL === '1';
+// broken on purpose

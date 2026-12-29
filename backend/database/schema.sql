@@ -108,7 +108,7 @@ grant select on public.job_status to authenticated;
 drop policy if exists "own job status" on public.job_status;
 create policy "own job status" on public.job_status
   for select to authenticated
-  using ((select auth.uid()) = user_id);
+  using (exists (select 1 from public.jobs j where j.id = job_status.job_id and j.user_id = (select auth.uid())));
 
 -- Problem reports from friends' studios, so the owner sees why a run stopped without asking anyone
 -- for screenshots. A studio proves who it belongs to with a random token the app stores in that
