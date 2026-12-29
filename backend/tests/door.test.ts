@@ -143,6 +143,12 @@ describe("who made a movie", () => {
     expect(await makers("Kyle")).toEqual({ producedBy: "A, B", channel: "", url: "" });
   });
 
+  it("stops answering a flood", async () => {
+    for (let asked = 0; asked < 60; asked++) await makers("Kyle");
+    expect((await door({ token: ADA_TOKEN, action: "makers", title: "Kyle" })).status).toBe(429);
+    expect((await door({ token: BEN_TOKEN, action: "makers", title: "Kyle" })).status).toBe(200);
+  });
+
   it("is only answered to a studio", async () => {
     expect((await door({ action: "makers", title: "Kyle" })).status).toBe(401);
   });

@@ -143,7 +143,23 @@ async function fullMovie(title: string): Promise<{ channel: string; url: string 
   return { channel: "", url: "" };
 }
 
-async function findMakers(title: unknown, year: unknown): Promise<Response> {
+// A studio asks once for each recap, so far more than this in an hour is a mistake or a flood.
+const LOOKUPS_PER_HOUR = 60;
+const lookups = new Map<string, { count: number; until: number }>();
+
+function isAskingTooMuch(person: string): boolean {
+  const now = Date.now();
+  const recent = lookups.get(person);
+  if (!recent || recent.until < now) {
+    lookups.set(person, { count: 1, until: now + 3_600_000 });
+    return false;
+  }
+  recent.count += 1;
+  return recent.count > LOOKUPS_PER_HOUR;
+}
+
+async function findMakers(person: string, title: unknown, year: unknown): Promise<Response> {
+  if (isAskingTooMuch(person)) return reply({ error: "too fast" }, 429);
   const name = typeof title === "string" ? title.trim().slice(0, 120) : "";
   if (!name) return reply({ error: "no title" }, 400);
   const made = Number.isInteger(year) ? (year as number) : null;
@@ -163,7 +179,7 @@ Deno.serve(async (request) => {
     const person = await personOf(body.token);
     if (!person) return reply({ error: "unknown studio" }, 401);
     if (body.action === "progress") return await saveProgress(person, body.job, body.status);
-    if (body.action === "makers") return await findMakers(body.title, body.year);
+    if (body.action === "makers") return await findMakers(person, body.title, body.year);
     return reply({ error: "not found" }, 404);
   } catch (error) {
     console.log(`door failed: ${error instanceof Error ? error.name : "unknown"}`);

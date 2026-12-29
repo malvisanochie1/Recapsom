@@ -150,6 +150,12 @@ describe("each problem has its own answer", () => {
     expect(body).toEqual({ problem: "backblaze-not-answering" });
   });
 
+  it("too many tries in an hour", async () => {
+    for (let tried = 0; tried < 20; tried++) await secure({ appKey: "K005wrongwrongwrongwrongwrong" });
+    const { status, body } = await secure();
+    expect([status, body]).toEqual([429, { problem: "too-many-tries" }]);
+  });
+
   it("nobody who isn't signed in", async () => {
     const answer = await storage({ keyId: BIG.id, appKey: BIG.secret, bucket: "recapsom-ada-x1y2z3" }, { Authorization: "Bearer other" });
     expect(answer.status).toBe(401);

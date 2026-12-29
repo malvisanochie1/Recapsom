@@ -29,14 +29,30 @@ function reply(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 }
 
-async function isSignedIn(request: Request): Promise<boolean> {
+async function signedInPerson(request: Request): Promise<string | null> {
   const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!token) return false;
+  if (!token) return null;
   const response = await fetch(`${env("SUPABASE_URL")}/auth/v1/user`, {
     headers: { Authorization: `Bearer ${token}`, apikey: env("SUPABASE_ANON_KEY") },
     signal: AbortSignal.timeout(10_000),
   });
-  return response.ok;
+  if (!response.ok) return null;
+  return ((await response.json()) as { id?: string }).id ?? null;
+}
+
+// Setting up takes one or two tries, so far more than this in an hour is a mistake or someone guessing keys.
+const TRIES_PER_HOUR = 20;
+const tries = new Map<string, { count: number; until: number }>();
+
+function isTryingTooMuch(person: string): boolean {
+  const now = Date.now();
+  const recent = tries.get(person);
+  if (!recent || recent.until < now) {
+    tries.set(person, { count: 1, until: now + 3_600_000 });
+    return false;
+  }
+  recent.count += 1;
+  return recent.count > TRIES_PER_HOUR;
 }
 
 interface Key {
@@ -191,7 +207,9 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return reply({ error: "not found" }, 404);
   if (Number(request.headers.get("content-length") ?? 0) > 5_000) return reply({ error: "too much" }, 413);
   try {
-    if (!(await isSignedIn(request))) return reply({ error: "Sign in first." }, 401);
+    const person = await signedInPerson(request);
+    if (!person) return reply({ error: "Sign in first." }, 401);
+    if (isTryingTooMuch(person)) return reply({ problem: "too-many-tries" }, 429);
     return await secure((await request.json().catch(() => ({}))) as Record<string, unknown>);
   } catch (error) {
     if (error instanceof Refused) return reply({ problem: error.message }, 400);

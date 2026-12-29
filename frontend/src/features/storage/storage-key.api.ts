@@ -12,6 +12,7 @@ const PROBLEMS: Record<string, string> = {
     'Backblaze didn’t accept this key. Copy the keyID and the applicationKey again, in full, from the same new key.',
   'key-cannot-make-storage':
     'This key can’t make storage. Make a new one with Add a New Application Key, change nothing, and paste it.',
+  'too-many-tries': 'That was a lot of tries. Wait an hour, then paste the key again.',
   'key-cannot-do-everything':
     'This key can’t save and read files. Make a new one with Add a New Application Key, change nothing, and paste it.',
 };
