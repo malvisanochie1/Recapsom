@@ -20,7 +20,11 @@ describe("the search for saved keys", () => {
   });
 
   it("leaves ordinary code and key names alone", () => {
-    expect(keysIn("GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }} // starts with gsk_")).toEqual([]);
-    expect(keysIn('"integrity": "sha512-K005aaBBccDDeeFFggHHiiJJkkLLmmNNooPP=="')).toEqual([]);
+    expect(
+      keysIn("GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }} // starts with gsk_"),
+    ).toEqual([]);
+    expect(
+      keysIn('"integrity": "sha512-K005aaBBccDDeeFFggHHiiJJkkLLmmNNooPP=="'),
+    ).toEqual([]);
   });
 });

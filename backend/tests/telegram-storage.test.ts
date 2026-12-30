@@ -31,19 +31,26 @@ beforeEach(async () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const buttons = (sent: { buttons: { text: string; callback_data: string }[] }[]) =>
-  sent.at(-1)?.buttons.map((button) => button.text);
+const buttons = (
+  sent: { buttons: { text: string; callback_data: string }[] }[],
+) => sent.at(-1)?.buttons.map((button) => button.text);
 
 describe("making room from Telegram", () => {
-  it.each(["help me free up my account", "free up storage", "abeg clear my storage", "/freeup"])(
-    "asks what to delete when told: %s",
-    async (text) => {
-      const answer = await bot.write(text);
-      expect(answer.at(-1)?.text).toContain("7.7 GB of 10 GB used");
-      expect(buttons(answer)).toEqual(["The oldest 2 (3 GB)", "Everything finished (4.5 GB)", "Keep everything"]);
-      expect(bot.started).toEqual([]);
-    },
-  );
+  it.each([
+    "help me free up my account",
+    "free up storage",
+    "abeg clear my storage",
+    "/freeup",
+  ])("asks what to delete when told: %s", async (text) => {
+    const answer = await bot.write(text);
+    expect(answer.at(-1)?.text).toContain("7.7 GB of 10 GB used");
+    expect(buttons(answer)).toEqual([
+      "The oldest 2 (3 GB)",
+      "Everything finished (4.5 GB)",
+      "Keep everything",
+    ]);
+    expect(bot.started).toEqual([]);
+  });
 
   it("shows the names, warns about the only copies, and deletes exactly those after a yes", async () => {
     const [question] = await bot.tap("free:oldest");
@@ -54,7 +61,9 @@ describe("making room from Telegram", () => {
     expect(bot.started).toEqual([]);
 
     await bot.tap(question!.buttons[0]!.callback_data);
-    expect(bot.started).toEqual([{ workflow: "free-storage.yml", inputs: { until: "1797000002" } }]);
+    expect(bot.started).toEqual([
+      { workflow: "free-storage.yml", inputs: { until: "1797000002" } },
+    ]);
   });
 
   it("goes straight to the names when the amount was said, and still waits for the yes", async () => {
@@ -65,35 +74,56 @@ describe("making room from Telegram", () => {
   });
 
   it("deletes nothing after a no, or for a button it never made", async () => {
-    expect((await bot.tap("free:keep")).at(-1)?.text).toContain("nothing was deleted");
+    expect((await bot.tap("free:keep")).at(-1)?.text).toContain(
+      "nothing was deleted",
+    );
     await bot.tap("free:go:0; rm");
     await bot.tap("free:go:");
     expect(bot.started).toEqual([]);
   });
 
   it("understands other words through the assistant", async () => {
-    bot.assistant = { reply: "I deleted them.", action: "free_storage", settings: { clear: "oldest" } };
+    bot.assistant = {
+      reply: "I deleted them.",
+      action: "free_storage",
+      settings: { clear: "oldest" },
+    };
     const answer = await bot.write("my backblaze don full, comot the old ones");
     expect(answer).toHaveLength(1); // never the assistant's own claim
     expect(answer[0]?.text).toContain("Delete them?");
   });
 
   it("looks first when the studio has never listed what is stored", async () => {
-    bot.files.set("storage/usage.json", { used: 7.7e9, limit: 10e9, updated: 1 });
+    bot.files.set("storage/usage.json", {
+      used: 7.7e9,
+      limit: 10e9,
+      updated: 1,
+    });
     const answer = await bot.write("free up storage");
     expect(answer.at(-1)?.text).toContain("in about a minute");
-    expect(bot.started).toEqual([{ workflow: "free-storage.yml", inputs: { until: "0" } }]);
+    expect(bot.started).toEqual([
+      { workflow: "free-storage.yml", inputs: { until: "0" } },
+    ]);
   });
 
   it("says what to do when the studio is older than the bot", async () => {
     bot.isStudioOutdated = true;
-    expect((await bot.tap("free:go:1797000002")).at(-1)?.text).toContain("Open the app once");
+    expect((await bot.tap("free:go:1797000002")).at(-1)?.text).toContain(
+      "Open the app once",
+    );
   });
 
   it("leaves other messages alone", async () => {
-    for (const text of ["make 3 recaps of Room", "delete my account", "is it done?"]) {
+    for (const text of [
+      "make 3 recaps of Room",
+      "delete my account",
+      "is it done?",
+    ]) {
       const answer = await bot.write(text);
-      expect(answer.some((sent) => sent.text.includes("What should I delete")), text).toBe(false);
+      expect(
+        answer.some((sent) => sent.text.includes("What should I delete")),
+        text,
+      ).toBe(false);
     }
   });
 });

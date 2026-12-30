@@ -17,7 +17,9 @@ const env = (name: string): string => (Deno.env.get(name) ?? "").trim();
 
 // The trial's own copy of this function is deployed with this turned on, so its links open the trial website.
 const IS_TRIAL = false;
-const APP = IS_TRIAL ? "https://recapsom--trial.expo.app" : "https://recapsom.expo.app";
+const APP = IS_TRIAL
+  ? "https://recapsom--trial.expo.app"
+  : "https://recapsom.expo.app";
 
 const OWNER_WEBHOOK_SECRET = env("WEBHOOK_SECRET");
 // The voice samples and the shared trending lists live with the owner, for every studio.
@@ -111,7 +113,9 @@ function voicesFor(
   );
 }
 const RECAPS = [1, 2, 3, 4];
-const MINUTES = [10, 12, 15, 20, 25, 30];
+const MINUTES = [3, 5, 10, 12, 15, 20, 25, 30];
+const FEWEST_MINUTES = 3;
+const MOST_MINUTES = 30;
 
 /** The most recaps of this length one run can finish. Same rule as the app (features/jobs/run-time.ts): about 65
  *  minutes to watch a new movie, then about 15 minutes plus 3.2 for every minute of recap, within 330 in all. */
@@ -393,20 +397,25 @@ async function askNext(draft: Draft): Promise<void> {
     const why = tooMany
       ? `At ${draft.minutes} minutes each, one run can finish ${most} ${most === 1 ? "recap" : "recaps"} at most. `
       : "";
-    await say(`${why}How many recaps?`, [
-      RECAPS.filter((n) => n <= most).map((n) => ({ text: String(n), callback_data: `recaps:${n}` })),
+    await say(`${why}How many recaps? Tap one, or type a number.`, [
+      RECAPS.filter((n) => n <= most).map((n) => ({
+        text: String(n),
+        callback_data: `recaps:${n}`,
+      })),
     ]);
     return;
   }
   if (!draft.minutes) {
     await say(
-      "How long should each recap be?",
+      `How long should each recap be? Tap one, or type any length from ${FEWEST_MINUTES} to ${MOST_MINUTES} minutes.`,
       rows(
-        MINUTES.filter((n) => (draft.recaps ?? 1) <= mostRecaps(n)).map((n) => ({
-          text: `${n} min`,
-          callback_data: `minutes:${n}`,
-        })),
-        3,
+        MINUTES.filter((n) => (draft.recaps ?? 1) <= mostRecaps(n)).map(
+          (n) => ({
+            text: `${n} min`,
+            callback_data: `minutes:${n}`,
+          }),
+        ),
+        4,
       ),
     );
     return;
@@ -464,6 +473,38 @@ async function askNext(draft: Draft): Promise<void> {
   ]);
 }
 
+/**
+ * Reads a typed reply as the answer to what is being asked: a bare number for the recaps or the length, otherwise
+ * any settings the words name ("Ezinne, speed 1.0"). Returns the new draft, a reason the number can't be used, or
+ * nothing when the words are about something else.
+ */
+async function typedAnswer(
+  draft: Draft,
+  text: string,
+): Promise<Draft | string | null> {
+  const number = text
+    .trim()
+    .match(/^(\d{1,2})(?:\s*(?:m|min|mins|minutes?|recaps?))?\.?$/i);
+  if (number && !draft.recaps) {
+    const recaps = Number(number[1]);
+    const most = draft.minutes ? mostRecaps(draft.minutes) : 5;
+    if (recaps < 1 || recaps > most) return `Type a number from 1 to ${most}.`;
+    return { ...draft, recaps };
+  }
+  if (number && !draft.minutes) {
+    const minutes = Number(number[1]);
+    if (minutes < FEWEST_MINUTES || minutes > MOST_MINUTES)
+      return `Type a length from ${FEWEST_MINUTES} to ${MOST_MINUTES} minutes.`;
+    if ((draft.recaps ?? 1) > mostRecaps(minutes))
+      return `At ${minutes} minutes each, one run can finish ${mostRecaps(minutes)} recaps at most. Type a shorter length.`;
+    return { ...draft, minutes };
+  }
+  const found = await readNote(text);
+  delete found.title;
+  if (!Object.keys(found).length) return null;
+  return merge(draft, found, "");
+}
+
 function summary(draft: Draft): string {
   const source =
     draft.source?.type === "telegram"
@@ -515,7 +556,9 @@ async function storageAuth(): Promise<StorageAuth> {
   return await storageAuthWith(studio());
 }
 
-async function storageAuthWith(keys: Pick<Studio, "b2KeyId" | "b2AppKey">): Promise<StorageAuth> {
+async function storageAuthWith(
+  keys: Pick<Studio, "b2KeyId" | "b2AppKey">,
+): Promise<StorageAuth> {
   const basic = btoa(`${keys.b2KeyId}:${keys.b2AppKey}`);
   const response = await fetch(
     "https://api.backblazeb2.com/b2api/v3/b2_authorize_account",
@@ -531,7 +574,11 @@ async function storageAuthWith(keys: Pick<Studio, "b2KeyId" | "b2AppKey">): Prom
 }
 
 /** Reads a small JSON file from the private bucket, or null when it isn't there. */
-async function readJson<T>(auth: StorageAuth, name: string, bucket = studio().b2Bucket): Promise<T | null> {
+async function readJson<T>(
+  auth: StorageAuth,
+  name: string,
+  bucket = studio().b2Bucket,
+): Promise<T | null> {
   const path = name.split("/").map(encodeURIComponent).join("/");
   const url = `${auth.apiInfo.storageApi.downloadUrl}/file/${encodeURIComponent(bucket)}/${path}`;
   const response = await fetch(url, {
@@ -584,7 +631,8 @@ async function storeJson(files: Record<string, unknown>): Promise<void> {
       body,
     });
     if (!response.ok) {
-      if (/storage[ _]cap/i.test(await response.text())) throw new StorageFull();
+      if (/storage[ _]cap/i.test(await response.text()))
+        throw new StorageFull();
       throw new Error(`storage refused ${name} (${response.status})`);
     }
   }
@@ -707,7 +755,9 @@ async function accountOf(): Promise<string | null> {
 }
 
 /** The newest recaps, whether started here or in the app. */
-async function recentJobs(limit: number): Promise<{ job_id: string; title: string; created_at: Date }[]> {
+async function recentJobs(
+  limit: number,
+): Promise<{ job_id: string; title: string; created_at: Date }[]> {
   const userId = await accountOf();
   return await sql<{ job_id: string; title: string; created_at: Date }[]>`
     select job_id, title, created_at from (
@@ -810,8 +860,10 @@ function describe(
       );
     case "done": {
       const count = `${ready} ${ready === 1 ? "recap" : "recaps"}`;
-      const isGone = ready > 0 && (status.results ?? []).every((result) => result.deletedAt);
-      if (isGone) return `✅ ${title}: done, ${count}. The videos were deleted after a week; the titles and texts are in the app.`;
+      const isGone =
+        ready > 0 && (status.results ?? []).every((result) => result.deletedAt);
+      if (isGone)
+        return `✅ ${title}: done, ${count}. The videos were deleted after a week; the titles and texts are in the app.`;
       return `✅ ${title}: done, ${count}. ${studio().hasTelegramId ? "The videos are in this chat." : `Download them in the app: ${APP}`}`;
     }
     case "failed":
@@ -982,7 +1034,10 @@ async function resumeLatest(): Promise<string> {
     seen.add(key);
     return true;
   });
-  const [auth, open] = await Promise.all([storageAuth(), openRuns().catch((): StudioRun[] => [])]);
+  const [auth, open] = await Promise.all([
+    storageAuth(),
+    openRuns().catch((): StudioRun[] => []),
+  ]);
   for (const job of jobs) {
     const status = await readJson<JobStatus>(
       auth,
@@ -990,7 +1045,8 @@ async function resumeLatest(): Promise<string> {
     );
     if (status?.stage === "done") continue;
     const own = open.find((run) => run.display_title?.includes(job.job_id));
-    if (own && own.status !== "in_progress") return `${job.title} is already in line and starts by itself.`;
+    if (own && own.status !== "in_progress")
+      return `${job.title} is already in line and starts by itself.`;
     const isRunning =
       status &&
       status.stage !== "failed" &&
@@ -1039,7 +1095,10 @@ type Amount = "oldest" | "all";
 const MAX_NAMES = 20;
 
 async function storageUsage(): Promise<StorageUsage | null> {
-  return await readJson<StorageUsage>(await storageAuth(), "storage/usage.json");
+  return await readJson<StorageUsage>(
+    await storageAuth(),
+    "storage/usage.json",
+  );
 }
 
 function gigabytes(bytes: number): string {
@@ -1073,10 +1132,14 @@ async function askWhatToDelete(amount?: Amount): Promise<void> {
   const usage = await storageUsage();
   if (!usage?.items) {
     await clearStorage("0");
-    return say("Let me look at what is stored first. I'll ask you what to delete in about a minute.");
+    return say(
+      "Let me look at what is stored first. I'll ask you what to delete in about a minute.",
+    );
   }
   if (!usage.items.length) {
-    return say(`${await storageLine()}\nNothing finished is stored, so there is nothing to delete.`);
+    return say(
+      `${await storageLine()}\nNothing finished is stored, so there is nothing to delete.`,
+    );
   }
   const chosen = amount ? toDelete(usage, amount) : [];
   if (chosen.length) return confirmDelete(chosen);
@@ -1084,14 +1147,24 @@ async function askWhatToDelete(amount?: Amount): Promise<void> {
   const oldest = toDelete(usage, "oldest");
   const choices: Button[][] = [];
   if (oldest.length && oldest.length < usage.items.length) {
-    const label = oldest.length === 1 ? "The oldest one" : `The oldest ${oldest.length}`;
-    choices.push([{ text: `${label} (${total(oldest)})`, callback_data: "free:oldest" }]);
+    const label =
+      oldest.length === 1 ? "The oldest one" : `The oldest ${oldest.length}`;
+    choices.push([
+      { text: `${label} (${total(oldest)})`, callback_data: "free:oldest" },
+    ]);
   }
   choices.push(
-    [{ text: `Everything finished (${total(usage.items)})`, callback_data: "free:all" }],
+    [
+      {
+        text: `Everything finished (${total(usage.items)})`,
+        callback_data: "free:all",
+      },
+    ],
     [{ text: "Keep everything", callback_data: "free:keep" }],
   );
-  const room = oldest.length ? "" : `\nThere is still room: ${gigabytes(usage.limit - usage.used)} free.`;
+  const room = oldest.length
+    ? ""
+    : `\nThere is still room: ${gigabytes(usage.limit - usage.used)} free.`;
   await say(
     `📦 ${gigabytes(usage.used)} of ${gigabytes(usage.limit)} used.${room}\n` +
       "What should I delete? You'll see the names before anything goes.",
@@ -1101,11 +1174,17 @@ async function askWhatToDelete(amount?: Amount): Promise<void> {
 
 async function confirmDelete(items: StoredItem[]): Promise<void> {
   const names = items.slice(0, MAX_NAMES).map((item) => {
-    const date = new Date(item.made * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    const name = item.isMovie ? `${item.title}, the movie you uploaded` : item.title;
+    const date = new Date(item.made * 1000).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+    });
+    const name = item.isMovie
+      ? `${item.title}, the movie you uploaded`
+      : item.title;
     return `• ${name} · ${date} · ${gigabytes(item.bytes)}`;
   });
-  if (items.length > MAX_NAMES) names.push(`• and ${items.length - MAX_NAMES} more`);
+  if (items.length > MAX_NAMES)
+    names.push(`• and ${items.length - MAX_NAMES} more`);
   const onlyThere = items.filter((item) => !item.inTelegram).length;
   const isAll = onlyThere === items.length;
   let warning = "The videos already sent to this chat stay here.";
@@ -1114,11 +1193,19 @@ async function confirmDelete(items: StoredItem[]): Promise<void> {
   } else if (onlyThere) {
     warning = `⚠️ ${isAll ? "These are" : `${onlyThere} of these are`} only in your storage. Once deleted, they can't be brought back, so download any you want first.`;
   }
-  await say(`This deletes ${total(items)}:\n${names.join("\n")}\n\n${warning}\n\nDelete them?`, [
-    // The moment the newest of these was finished: exactly these are approved, and nothing finished later.
-    [{ text: "Yes, delete these", callback_data: `free:go:${items.at(-1)!.made}` }],
-    [{ text: "No, keep them", callback_data: "free:keep" }],
-  ]);
+  await say(
+    `This deletes ${total(items)}:\n${names.join("\n")}\n\n${warning}\n\nDelete them?`,
+    [
+      // The moment the newest of these was finished: exactly these are approved, and nothing finished later.
+      [
+        {
+          text: "Yes, delete these",
+          callback_data: `free:go:${items.at(-1)!.made}`,
+        },
+      ],
+      [{ text: "No, keep them", callback_data: "free:keep" }],
+    ],
+  );
 }
 
 /** Has the studio delete everything finished up to the approved moment; "0" only lists what is stored. */
@@ -1129,7 +1216,10 @@ async function clearStorage(until: string): Promise<void> {
 async function onStorageButton(value: string): Promise<void> {
   if (value === "keep") return say("Okay, nothing was deleted.");
   const approved = value.match(/^go:(\d{9,11})$/)?.[1];
-  if (!approved) return askWhatToDelete(value === "oldest" || value === "all" ? value : undefined);
+  if (!approved)
+    return askWhatToDelete(
+      value === "oldest" || value === "all" ? value : undefined,
+    );
   await clearStorage(approved);
   await say("Deleting now. I'll tell you when it's done, in a few minutes.");
 }
@@ -1265,7 +1355,11 @@ async function sendTrending(span: "3d" | "7d", region: string): Promise<void> {
   const results = await readJson<{
     updated: string;
     lists: Record<string, Record<string, TrendingMovie[]>>;
-  }>(await storageAuthWith(OWNER_STUDIO), "trending/results.json", OWNER_STUDIO.b2Bucket).catch(() => null);
+  }>(
+    await storageAuthWith(OWNER_STUDIO),
+    "trending/results.json",
+    OWNER_STUDIO.b2Bucket,
+  ).catch(() => null);
   const movies = (results?.lists?.[span]?.[region] ?? []).filter((m) =>
     YOUTUBE_WATCH.test(m.url ?? ""),
   );
@@ -1327,7 +1421,9 @@ async function openRuns(): Promise<StudioRun[]> {
     },
   );
   if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-  const { workflow_runs: runs = [] } = (await response.json()) as { workflow_runs?: StudioRun[] };
+  const { workflow_runs: runs = [] } = (await response.json()) as {
+    workflow_runs?: StudioRun[];
+  };
   return runs.filter((run) => run.status !== "completed");
 }
 
@@ -1451,7 +1547,11 @@ type Action = (typeof ACTIONS)[number];
 interface Plan {
   reply: string;
   action: Action;
-  settings: Partial<Draft> & { noteAdd?: string; recapTitle?: string; clear?: Amount };
+  settings: Partial<Draft> & {
+    noteAdd?: string;
+    recapTitle?: string;
+    clear?: Amount;
+  };
 }
 
 const BRAIN = `You are the Recapsom assistant inside the user's own Telegram chat. Recapsom is their personal studio that \
@@ -1556,7 +1656,8 @@ async function think(text: string, draft: Draft): Promise<Plan | null> {
     if (raw.speed === "own") settings.speed = null;
     if (typeof raw.noteAdd === "string" && raw.noteAdd.trim())
       settings.noteAdd = raw.noteAdd.trim().slice(0, 300);
-    if (raw.clear === "oldest" || raw.clear === "all") settings.clear = raw.clear;
+    if (raw.clear === "oldest" || raw.clear === "all")
+      settings.clear = raw.clear;
     if (typeof raw.recapTitle === "string" && raw.recapTitle.trim())
       settings.recapTitle = raw.recapTitle.trim().slice(0, 200);
     const text_ = String(parsed.reply ?? "")
@@ -1637,19 +1738,25 @@ async function act(plan: Plan, draft: Draft): Promise<void> {
 
 // ---------- Messages ----------
 
-const help = (): string => [
-  studio().hasTelegramId
-    ? "Send me a movie (as a file, up to 2 GB) or a link to it, with a note in your own words, like:"
-    : "Send me a link to a movie, with a note in your own words, like:",
-  "“3 recaps, 15 minutes, Ryan at 1.5x, focus on the betrayal”.",
-  "I'll ask with buttons for anything you leave out, then start it.",
-  "",
-  "For a free public-domain film, send: public domain: Night of the Living Dead",
-  "/status – how your recaps are doing, what's making now and what's in line · /resume – continue one that stopped",
-  "/trending – movies gaining the most views now · /voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
-  "/suggest – movie ideas · /cancel – drop the current setup",
-  ...(studio().hasTelegramId ? [] : ["", `To send me the movie file itself, add your Telegram ID once: ${APP}/setup?step=telegramId`]),
-].join("\n");
+const help = (): string =>
+  [
+    studio().hasTelegramId
+      ? "Send me a movie (as a file, up to 2 GB) or a link to it, with a note in your own words, like:"
+      : "Send me a link to a movie, with a note in your own words, like:",
+    "“3 recaps, 15 minutes, Ryan at 1.5x, focus on the betrayal”.",
+    "I'll ask with buttons for anything you leave out, then start it.",
+    "",
+    "For a free public-domain film, send: public domain: Night of the Living Dead",
+    "/status – how your recaps are doing, what's making now and what's in line · /resume – continue one that stopped",
+    "/trending – movies gaining the most views now · /voices – hear the voices · /credits – how many recaps you can still make today · /storage – how full storage is · /freeup – free up storage",
+    "/suggest – movie ideas · /cancel – drop the current setup",
+    ...(studio().hasTelegramId
+      ? []
+      : [
+          "",
+          `To send me the movie file itself, add your Telegram ID once: ${APP}/setup?step=telegramId`,
+        ]),
+  ].join("\n");
 
 async function onMessage(message: Message): Promise<void> {
   const text = String(message.text ?? message.caption ?? "").trim();
@@ -1739,6 +1846,16 @@ async function onMessage(message: Message): Promise<void> {
     return askNext(draft);
   }
 
+  // A typed answer to the question just asked is taken as it is, before anything tries to read more into it.
+  if (draft.source && draft.title && text && !isQuestion(text)) {
+    const answered = await typedAnswer(draft, text);
+    if (answered) {
+      if (typeof answered === "string") return say(answered);
+      await saveDraft(answered);
+      return askNext(answered);
+    }
+  }
+
   if (draft.askingTitle && text && !isQuestion(text)) {
     draft = { ...draft, title: text.slice(0, 120), askingTitle: false };
     await saveDraft(draft);
@@ -1807,17 +1924,19 @@ async function onButton(query: ButtonPress): Promise<void> {
       await startJob(draft);
     } catch (error) {
       if (error instanceof StorageFull) {
-        await say("Your storage is full, so I couldn't start it. Your setup is kept: make room, then tap Start again.", [
-          [{ text: "Start ▶️", callback_data: "start" }],
-        ]);
+        await say(
+          "Your storage is full, so I couldn't start it. Your setup is kept: make room, then tap Start again.",
+          [[{ text: "Start ▶️", callback_data: "start" }]],
+        );
         return askWhatToDelete();
       }
       console.log(
         `start failed: ${error instanceof Error ? error.message : "unknown"}`,
       );
-      await say(`I couldn't start it. ${wayOut(error)}\n\nYour setup is kept: tap Start again after that.`, [
-        [{ text: "Start ▶️", callback_data: "start" }],
-      ]);
+      await say(
+        `I couldn't start it. ${wayOut(error)}\n\nYour setup is kept: tap Start again after that.`,
+        [[{ text: "Start ▶️", callback_data: "start" }]],
+      );
     }
     return;
   }
@@ -1864,8 +1983,13 @@ function sameText(a: string, b: string): boolean {
 }
 
 async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 /**
@@ -1896,7 +2020,9 @@ async function sealingKey(): Promise<CryptoKey> {
 
 /** The linked studio with this secret, by its SHA-256, with its keys opened, or null. */
 async function linkedStudio(secretHash: string): Promise<Studio | null> {
-  const [row] = await sql<{ user_id: string; chat_id: string; sealed: string }[]>`
+  const [row] = await sql<
+    { user_id: string; chat_id: string; sealed: string }[]
+  >`
     select user_id, chat_id, sealed from public.bot_studios where secret_hash = ${secretHash}`;
   if (!row) return null;
   const bytes = Uint8Array.from(atob(row.sealed), (c) => c.charCodeAt(0));
@@ -1905,21 +2031,34 @@ async function linkedStudio(secretHash: string): Promise<Studio | null> {
     await sealingKey(),
     bytes.slice(12),
   );
-  const keys = JSON.parse(new TextDecoder().decode(opened)) as Omit<Studio, "isOwner" | "userId" | "chatId">;
+  const keys = JSON.parse(new TextDecoder().decode(opened)) as Omit<
+    Studio,
+    "isOwner" | "userId" | "chatId"
+  >;
   // Studios linked before Telegram IDs could be added don't say; none of them has one.
   const hasTelegramId = keys.hasTelegramId === true;
-  return { ...keys, hasTelegramId, isOwner: false, userId: row.user_id, chatId: row.chat_id };
+  return {
+    ...keys,
+    hasTelegramId,
+    isOwner: false,
+    userId: row.user_id,
+    chatId: row.chat_id,
+  };
 }
 
 /** The studio an update belongs to. The owner's bot works in the studio the owner's app linked, like everyone's. */
 async function studioFor(secret: string): Promise<Studio | null> {
-  if (!sameText(secret, OWNER_WEBHOOK_SECRET)) return await linkedStudio(await sha256(secret));
-  const linked = await linkedStudio(await sha256(`owner:${OWNER_STUDIO.botToken}`));
+  if (!sameText(secret, OWNER_WEBHOOK_SECRET))
+    return await linkedStudio(await sha256(secret));
+  const linked = await linkedStudio(
+    await sha256(`owner:${OWNER_STUDIO.botToken}`),
+  );
   return linked ? { ...linked, isOwner: true } : OWNER_STUDIO;
 }
 
 Deno.serve(async (request) => {
-  if (request.method !== "POST") return new Response("Not found", { status: 404 });
+  if (request.method !== "POST")
+    return new Response("Not found", { status: 404 });
   if (Number(request.headers.get("content-length") ?? 0) > 1_000_000)
     return new Response("Too large", { status: 413 });
   const secret = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
@@ -1927,7 +2066,9 @@ Deno.serve(async (request) => {
   try {
     owner = await studioFor(secret);
   } catch (error) {
-    console.log(`studio lookup failed: ${error instanceof Error ? error.name : "unknown"}`);
+    console.log(
+      `studio lookup failed: ${error instanceof Error ? error.name : "unknown"}`,
+    );
     return new Response("ok");
   }
   if (!owner) return new Response("Forbidden", { status: 403 });
@@ -1954,7 +2095,9 @@ Deno.serve(async (request) => {
       });
     }
   } catch (error) {
-    console.log(`update failed: ${error instanceof Error ? error.message : "unknown"}`);
+    console.log(
+      `update failed: ${error instanceof Error ? error.message : "unknown"}`,
+    );
   }
   // Always 200, so Telegram never retries an update over and over.
   return new Response("ok");

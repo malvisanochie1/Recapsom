@@ -10,19 +10,26 @@ const files = readdirSync(FOLDER, { recursive: true, encoding: "utf8" })
 
 const job = (file: string, name: string) => {
   const text = files.find((item) => item.name.endsWith(`/${file}`))?.text ?? "";
-  return text.split(/^ {2}(?=\w[\w-]*:$)/m).find((part) => part.startsWith(`${name}:`)) ?? "";
+  return (
+    text
+      .split(/^ {2}(?=\w[\w-]*:$)/m)
+      .find((part) => part.startsWith(`${name}:`)) ?? ""
+  );
 };
 
 describe("the jobs that build and publish Recapsom", () => {
-  it.each(files.map((file) => [file.name, file.text]))("%s uses only exact versions", (_, text) => {
-    for (const [, used] of text.matchAll(/uses: (\S+)/g)) {
-      expect(used).toMatch(/^(\.\/|[\w./-]+@[0-9a-f]{40}$)/);
-    }
-    expect(text).not.toMatch(/runs-on: \S+-latest|eas-version: latest/);
-    for (const [install] of text.matchAll(/pip install .*/g)) {
-      expect(install).toMatch(/--require-hashes|--no-deps|==/);
-    }
-  });
+  it.each(files.map((file) => [file.name, file.text]))(
+    "%s uses only exact versions",
+    (_, text) => {
+      for (const [, used] of text.matchAll(/uses: (\S+)/g)) {
+        expect(used).toMatch(/^(\.\/|[\w./-]+@[0-9a-f]{40}$)/);
+      }
+      expect(text).not.toMatch(/runs-on: \S+-latest|eas-version: latest/);
+      for (const [install] of text.matchAll(/pip install .*/g)) {
+        expect(install).toMatch(/--require-hashes|--no-deps|==/);
+      }
+    },
+  );
 
   it.each([
     ["web-deploy.yml", "deploy"],
@@ -52,14 +59,17 @@ describe("the jobs that build and publish Recapsom", () => {
 
   it("never hands the database's own key to a recap", () => {
     for (const { name, text } of files) {
-      if (/recapsom (run|rerender|kit|free-storage|tidy)|run recap/.test(text)) expect(text, name).not.toContain("SUPABASE_SECRET_KEY");
+      if (/recapsom (run|rerender|kit|free-storage|tidy)|run recap/.test(text))
+        expect(text, name).not.toContain("SUPABASE_SECRET_KEY");
     }
   });
 
   it("publishes any other branch to the trial website, never the live one", () => {
     const deploy = job("web-deploy.yml", "deploy");
     expect(deploy).toContain("IS_LIVE: ${{ github.ref == 'refs/heads/main' }}");
-    expect(deploy).toContain('if [ "$IS_LIVE" = "true" ]; then where=(--prod); else where=(--alias trial); fi');
+    expect(deploy).toContain(
+      'if [ "$IS_LIVE" = "true" ]; then where=(--prod); else where=(--alias trial); fi',
+    );
   });
 
   it("keeps the engine's source out of what a public project stores", () => {
@@ -72,7 +82,9 @@ describe("the jobs that build and publish Recapsom", () => {
   it("gives a new engine its number only after its tests, and never makes it live by itself", () => {
     const build = job("engine-image.yml", "build");
     expect(build).toMatch(/needs: test/);
-    expect(build.indexOf("Check the finished image")).toBeLessThan(build.indexOf("docker push"));
+    expect(build.indexOf("Check the finished image")).toBeLessThan(
+      build.indexOf("docker push"),
+    );
     expect(build).not.toContain("$IMAGE:latest");
   });
 });
