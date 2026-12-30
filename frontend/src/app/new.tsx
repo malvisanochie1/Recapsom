@@ -1,5 +1,6 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import Check from 'lucide-react-native/icons/check';
 import Film from 'lucide-react-native/icons/film';
 import Link2 from 'lucide-react-native/icons/link-horizontal';
 import Play from 'lucide-react-native/icons/play';
@@ -12,11 +13,13 @@ import { Appear } from '@/components/motion/Appear';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Choice } from '@/components/ui/Choice';
+import { PressableScale } from '@/components/ui/PressableScale';
 import { Stepper } from '@/components/ui/Stepper';
 import { Input } from '@/components/ui/Input';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Text } from '@/components/ui/Text';
 import { findBlocked, loadBlocklist } from '@/features/jobs/blocklist';
+import { storedMovies, type StoredMovie } from '@/features/jobs/library.api';
 import {
   createJob,
   loadSettings,
@@ -54,8 +57,14 @@ import { missingFor } from '@/features/setup/needs';
 import type { Step } from '@/features/setup/steps';
 import { retryStorage, storage } from '@/features/storage/session';
 import { uploadMovie, validateMovie } from '@/features/storage/upload';
+import { cn } from '@/lib/cn';
+import { palette } from '@/theme';
 
-type SourceKind = 'file' | 'link';
+type SourceKind = 'file' | 'stored' | 'link';
+
+const sizeText = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+const dayText = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
 // Sites whose links open a web page around the video, never the file itself.
 const PAGE_SITES =
@@ -112,6 +121,12 @@ export default function NewRecap() {
   const [kind, setKind] = useState<SourceKind>('file');
   const [link, setLink] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
+  const [stored, setStored] = useState<StoredMovie[] | null>(null);
+  const [chosen, setChosen] = useState<StoredMovie | null>(null);
+  const [isLoadingStored, setLoadingStored] = useState(false);
+  const [isDragging, setDragging] = useState(false);
+  // On the website this is the movie card itself, so a file can be dropped on it.
+  const [dropArea, setDropArea] = useState<HTMLElement | null>(null);
   const [recaps, setRecaps] = useState(given.recaps ?? 3);
   const [minutes, setMinutes] = useState(given.minutes ?? DEFAULT_MINUTES);
   const [language, setLanguage] = useState<Language>(given.language ?? DEFAULT_LANGUAGE);
@@ -164,18 +179,66 @@ export default function NewRecap() {
 
   const blocked = findBlocked(blocklist, title);
 
+  const take = (picked: PickedFile) => {
+    const problem = validateMovie(picked.name, picked.size);
+    if (problem) {
+      setError(new Error(problem));
+      return;
+    }
+    setError(null);
+    setKind('file');
+    setFile(picked);
+    if (!title) setTitle(picked.name.replace(/\.[^.]+$/, '').replace(/[._]+/g, ' '));
+  };
+
   const pick = async () => {
     setError(null);
     const result = await DocumentPicker.getDocumentAsync({ type: 'video/*', copyToCacheDirectory: false });
     if (result.canceled) return;
     const asset = result.assets[0];
-    const problem = validateMovie(asset.name, asset.size ?? 0);
-    if (problem) {
-      setError(new Error(problem));
-      return;
-    }
-    setFile({ uri: asset.uri, name: asset.name, size: asset.size ?? 0 });
-    if (!title) setTitle(asset.name.replace(/\.[^.]+$/, '').replace(/[._]+/g, ' '));
+    take({ uri: asset.uri, name: asset.name, size: asset.size ?? 0 });
+  };
+
+  // On a computer a movie can be dropped anywhere on the movie card.
+  useEffect(() => {
+    const area = dropArea;
+    if (!isWeb || !area?.addEventListener) return;
+    const over = (event: DragEvent) => {
+      event.preventDefault();
+      setDragging(true);
+    };
+    const leave = () => setDragging(false);
+    const drop = (event: DragEvent) => {
+      event.preventDefault();
+      setDragging(false);
+      const dropped = event.dataTransfer?.files?.[0];
+      if (dropped) take({ uri: URL.createObjectURL(dropped), name: dropped.name, size: dropped.size });
+    };
+    area.addEventListener('dragover', over);
+    area.addEventListener('dragleave', leave);
+    area.addEventListener('drop', drop);
+    return () => {
+      area.removeEventListener('dragover', over);
+      area.removeEventListener('dragleave', leave);
+      area.removeEventListener('drop', drop);
+    };
+  }, [dropArea, title]);
+
+  const chooseKind = (next: SourceKind) => {
+    setKind(next);
+    setError(null);
+    if (next !== 'stored' || stored || isLoadingStored) return;
+    setLoadingStored(true);
+    void openStudio()
+      .then((studio) => storage(studio.values))
+      .then(storedMovies)
+      .then(setStored, setError)
+      .finally(() => setLoadingStored(false));
+  };
+
+  const chooseStored = (movie: StoredMovie) => {
+    setChosen(movie);
+    if (!title || title === chosen?.title) setTitle(movie.title);
   };
 
   const start = async () => {
@@ -202,6 +265,10 @@ export default function NewRecap() {
           setProgress(p.total ? p.sent / p.total : 0),
         );
         source = { type: 'b2', name: uploaded };
+      } else if (kind === 'stored') {
+        if (!chosen) throw new Error('Choose one of your movies first.');
+        // The same name in storage makes it the same movie to the studio: a studied one is not watched again.
+        source = { type: 'b2', name: chosen.name };
       } else {
         const url = link.trim();
         if (!/^https:\/\/\S+$/.test(url)) throw new Error('Paste a direct https link to the movie file.');
@@ -289,23 +356,71 @@ export default function NewRecap() {
         </View>
       </Appear>
       <Appear step={1}>
-        <Card className="gap-4">
+        <View ref={(node) => setDropArea(node as unknown as HTMLElement | null)}>
+        <Card className={isDragging ? 'gap-4 border-gold bg-gold/10' : 'gap-4'}>
           <Choice<SourceKind>
             label="Where is the movie?"
             options={[
               { value: 'file', label: isWeb ? 'On this device' : 'On this phone' },
+              ...(before ? [] : [{ value: 'stored' as const, label: 'Already in my account' }]),
               { value: 'link', label: 'At a link' },
             ]}
             value={kind}
-            onChange={setKind}
+            onChange={chooseKind}
           />
           {kind === 'file' ? (
-            <Button
-              label={file ? `${file.name} · ${(file.size / 1024 ** 3).toFixed(2)} GB` : 'Choose movie file'}
-              variant="secondary"
-              icon={Film}
-              onPress={pick}
-            />
+            <View className="gap-2">
+              <Button
+                label={file ? `${file.name} · ${sizeText(file.size)}` : 'Choose movie file'}
+                variant="secondary"
+                icon={Film}
+                onPress={pick}
+              />
+              {isWeb ? (
+                <Text variant="muted">
+                  {isDragging ? 'Drop the movie here.' : 'Or drag the movie file onto this box.'}
+                </Text>
+              ) : null}
+            </View>
+          ) : kind === 'stored' ? (
+            <View className="gap-2">
+              {isLoadingStored ? <Text variant="muted">Looking at your movies…</Text> : null}
+              {stored && !stored.length ? (
+                <Text variant="muted">No movies are stored in this account yet. Upload one first.</Text>
+              ) : null}
+              {stored?.map((movie) => {
+                const isChosen = chosen?.name === movie.name;
+                return (
+                  <PressableScale
+                    key={movie.name}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isChosen }}
+                    onPress={() => chooseStored(movie)}
+                    className={cn(
+                      'flex-row items-center gap-3 rounded-2xl border px-4 py-3',
+                      isChosen ? 'border-gold bg-gold/10' : 'border-line bg-raised',
+                    )}
+                  >
+                    {isChosen ? <Check size={18} color={palette.gold} /> : <Film size={18} color={palette.muted} />}
+                    <View className="flex-1 gap-0.5">
+                      <Text numberOfLines={1} className={cn('font-body-medium', isChosen ? 'text-gold' : 'text-text')}>
+                        {movie.title}
+                      </Text>
+                      <Text variant="muted" className="text-sm">
+                        {`${dayText(movie.uploadedAt)} · ${sizeText(movie.size)}${movie.isStudied ? ' · already watched' : ''}`}
+                      </Text>
+                    </View>
+                  </PressableScale>
+                );
+              })}
+              {chosen ? (
+                <Text variant="muted">
+                  {chosen.isStudied
+                    ? 'Already watched: this recap goes straight to writing, with no upload.'
+                    : 'No upload needed. It is watched once, then never again.'}
+                </Text>
+              ) : null}
+            </View>
           ) : (
             <Input
               label="Direct link to the file"
@@ -323,6 +438,7 @@ export default function NewRecap() {
             </Text>
           </View>
         </Card>
+        </View>
       </Appear>
       {before ? null : (
         <Appear step={2}>

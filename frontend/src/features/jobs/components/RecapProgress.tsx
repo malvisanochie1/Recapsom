@@ -7,11 +7,12 @@ import { palette } from '@/theme';
 
 import type { Stage } from '../jobs.types';
 
-const STAGES: { stage: Stage; label: string }[] = [
-  { stage: 'starting', label: 'Getting the movie' },
-  { stage: 'studying', label: 'Watching every shot and line' },
-  { stage: 'making', label: 'Writing, voicing and cutting' },
-  { stage: 'done', label: 'Ready to watch and download' },
+// Each step says what is happening while it runs, and what was done once it is over.
+const STAGES: { stage: Stage; label: string; doneLabel: string }[] = [
+  { stage: 'starting', label: 'Getting the movie', doneLabel: 'Movie ready' },
+  { stage: 'studying', label: 'Watching every shot and line', doneLabel: 'Every shot and line watched' },
+  { stage: 'making', label: 'Writing, voicing and cutting', doneLabel: 'Written, voiced and cut' },
+  { stage: 'done', label: 'Getting it ready to watch', doneLabel: 'Ready to watch and download' },
 ];
 const ORDER: Stage[] = ['queued', 'starting', 'studying', 'making', 'done'];
 
@@ -40,7 +41,7 @@ export function RecapProgress({ stage, step }: { stage: Stage; step?: string }) 
             </View>
             <View className="flex-1">
               <Text className={cn(isCurrent ? 'font-body-medium text-text' : 'text-muted')}>
-                {item.label}
+                {isDone ? item.doneLabel : item.label}
               </Text>
               {isCurrent && step ? (
                 <Text variant="muted" className="text-sm">
