@@ -357,87 +357,94 @@ export default function NewRecap() {
       </Appear>
       <Appear step={1}>
         <View ref={(node) => setDropArea(node as unknown as HTMLElement | null)}>
-        <Card className={isDragging ? 'gap-4 border-gold bg-gold/10' : 'gap-4'}>
-          <Choice<SourceKind>
-            label="Where is the movie?"
-            options={[
-              { value: 'file', label: isWeb ? 'On this device' : 'On this phone' },
-              ...(before ? [] : [{ value: 'stored' as const, label: 'Already in my account' }]),
-              { value: 'link', label: 'At a link' },
-            ]}
-            value={kind}
-            onChange={chooseKind}
-          />
-          {kind === 'file' ? (
-            <View className="gap-2">
-              <Button
-                label={file ? `${file.name} · ${sizeText(file.size)}` : 'Choose movie file'}
-                variant="secondary"
-                icon={Film}
-                onPress={pick}
-              />
-              {isWeb ? (
-                <Text variant="muted">
-                  {isDragging ? 'Drop the movie here.' : 'Or drag the movie file onto this box.'}
-                </Text>
-              ) : null}
-            </View>
-          ) : kind === 'stored' ? (
-            <View className="gap-2">
-              {isLoadingStored ? <Text variant="muted">Looking at your movies…</Text> : null}
-              {stored && !stored.length ? (
-                <Text variant="muted">No movies are stored in this account yet. Upload one first.</Text>
-              ) : null}
-              {stored?.map((movie) => {
-                const isChosen = chosen?.name === movie.name;
-                return (
-                  <PressableScale
-                    key={movie.name}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: isChosen }}
-                    onPress={() => chooseStored(movie)}
-                    className={cn(
-                      'flex-row items-center gap-3 rounded-2xl border px-4 py-3',
-                      isChosen ? 'border-gold bg-gold/10' : 'border-line bg-raised',
-                    )}
-                  >
-                    {isChosen ? <Check size={18} color={palette.gold} /> : <Film size={18} color={palette.muted} />}
-                    <View className="flex-1 gap-0.5">
-                      <Text numberOfLines={1} className={cn('font-body-medium', isChosen ? 'text-gold' : 'text-text')}>
-                        {movie.title}
-                      </Text>
-                      <Text variant="muted" className="text-sm">
-                        {`${dayText(movie.uploadedAt)} · ${sizeText(movie.size)}${movie.isStudied ? ' · already watched' : ''}`}
-                      </Text>
-                    </View>
-                  </PressableScale>
-                );
-              })}
-              {chosen ? (
-                <Text variant="muted">
-                  {chosen.isStudied
-                    ? 'Already watched: this recap goes straight to writing, with no upload.'
-                    : 'No upload needed. It is watched once, then never again.'}
-                </Text>
-              ) : null}
-            </View>
-          ) : (
-            <Input
-              label="Direct link to the file"
-              placeholder="https://…/movie.mp4"
-              value={link}
-              onChangeText={setLink}
-              keyboardType="url"
+          <Card className={isDragging ? 'gap-4 border-gold bg-gold/10' : 'gap-4'}>
+            <Choice<SourceKind>
+              label="Where is the movie?"
+              options={[
+                { value: 'file', label: isWeb ? 'On this device' : 'On this phone' },
+                ...(before ? [] : [{ value: 'stored' as const, label: 'Already in my account' }]),
+                { value: 'link', label: 'At a link' },
+              ]}
+              value={kind}
+              onChange={chooseKind}
             />
-          )}
-          {file && file.size > FREE_DOWNLOAD_BYTES ? <BigMovieHint /> : null}
-          <View className="flex-row items-center gap-2">
-            <Link2 size={14} color="#9A9AA6" />
-            <Text variant="muted" className="flex-1">
-              Use movies you own or have the right to use.
-            </Text>
-          </View>
-        </Card>
+            {kind === 'file' ? (
+              <View className="gap-2">
+                <Button
+                  label={file ? `${file.name} · ${sizeText(file.size)}` : 'Choose movie file'}
+                  variant="secondary"
+                  icon={Film}
+                  onPress={pick}
+                />
+                {isWeb ? (
+                  <Text variant="muted">
+                    {isDragging ? 'Drop the movie here.' : 'Or drag the movie file onto this box.'}
+                  </Text>
+                ) : null}
+              </View>
+            ) : kind === 'stored' ? (
+              <View className="gap-2">
+                {isLoadingStored ? <Text variant="muted">Looking at your movies…</Text> : null}
+                {stored && !stored.length ? (
+                  <Text variant="muted">No movies are stored in this account yet. Upload one first.</Text>
+                ) : null}
+                {stored?.map((movie) => {
+                  const isChosen = chosen?.name === movie.name;
+                  return (
+                    <PressableScale
+                      key={movie.name}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isChosen }}
+                      onPress={() => chooseStored(movie)}
+                      className={cn(
+                        'flex-row items-center gap-3 rounded-2xl border px-4 py-3',
+                        isChosen ? 'border-gold bg-gold/10' : 'border-line bg-raised',
+                      )}
+                    >
+                      {isChosen ? (
+                        <Check size={18} color={palette.gold} />
+                      ) : (
+                        <Film size={18} color={palette.muted} />
+                      )}
+                      <View className="flex-1 gap-0.5">
+                        <Text
+                          numberOfLines={1}
+                          className={cn('font-body-medium', isChosen ? 'text-gold' : 'text-text')}
+                        >
+                          {movie.title}
+                        </Text>
+                        <Text variant="muted" className="text-sm">
+                          {`${dayText(movie.uploadedAt)} · ${sizeText(movie.size)}${movie.isStudied ? ' · already watched' : ''}`}
+                        </Text>
+                      </View>
+                    </PressableScale>
+                  );
+                })}
+                {chosen ? (
+                  <Text variant="muted">
+                    {chosen.isStudied
+                      ? 'Already watched: this recap goes straight to writing, with no upload.'
+                      : 'No upload needed. It is watched once, then never again.'}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Input
+                label="Direct link to the file"
+                placeholder="https://…/movie.mp4"
+                value={link}
+                onChangeText={setLink}
+                keyboardType="url"
+              />
+            )}
+            {file && file.size > FREE_DOWNLOAD_BYTES ? <BigMovieHint /> : null}
+            <View className="flex-row items-center gap-2">
+              <Link2 size={14} color="#9A9AA6" />
+              <Text variant="muted" className="flex-1">
+                Use movies you own or have the right to use.
+              </Text>
+            </View>
+          </Card>
         </View>
       </Appear>
       {before ? null : (
