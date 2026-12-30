@@ -22,9 +22,7 @@ const SETUP = {
   language: "en",
   speed: 1.2,
 };
-const file = {
-  video: { file_name: "KYLE.mp4", file_size: 2e9, mime_type: "video/mp4" },
-};
+const file = { video: { file_name: "KYLE.mp4", file_size: 2e9, mime_type: "video/mp4" } };
 
 describe("a movie sent to the chat", () => {
   it("is refused at once, with the way to fix it, while the Telegram ID is missing", async () => {
@@ -34,17 +32,13 @@ describe("a movie sent to the chat", () => {
       const [answer] = await bot.send(file);
       expect(answer?.text).toContain("/setup?step=telegramId");
       expect(answer?.text).toContain("/new");
-      expect((await bot.write("/help"))[0]?.text).toContain(
-        "Send me a link to a movie",
-      );
+      expect((await bot.write("/help"))[0]?.text).toContain("Send me a link to a movie");
     }
   });
 
   it("is taken once the Telegram ID is there", async () => {
     const bot = await TelegramBot.start({ ...FRIEND, hasTelegramId: true });
-    expect((await bot.send(file))[0]?.text).toContain(
-      "What's the movie called?",
-    );
+    expect((await bot.send(file))[0]?.text).toContain("What's the movie called?");
   });
 });
 
@@ -57,9 +51,7 @@ describe("when a recap can't start, the bot says what is really wrong", () => {
     bot.prepare(SETUP);
     bot.refusedBy = service;
     const answer = await bot.tap("start");
-    expect(answer.at(-1)?.text).toContain(
-      `${service} no longer accepts your key`,
-    );
+    expect(answer.at(-1)?.text).toContain(`${service} no longer accepts your key`);
     expect(answer.at(-1)?.text).toContain(step);
   });
 
@@ -86,14 +78,7 @@ describe("one run", () => {
     const bot = await TelegramBot.start(FRIEND);
     bot.prepare({ ...SETUP, recaps: 3, minutes: undefined });
     const answer = (await bot.tap("speed:1.2")).at(-1);
-    expect(answer?.buttons.map((button) => button.text)).toEqual([
-      "3 min",
-      "5 min",
-      "10 min",
-      "12 min",
-      "15 min",
-      "20 min",
-    ]);
+    expect(answer?.buttons.map((button) => button.text)).toEqual(["3 min", "5 min", "10 min", "12 min", "15 min", "20 min"]);
   });
 });
 
@@ -103,21 +88,16 @@ describe("typed answers", () => {
   it("offers one recap and short lengths, and takes a typed number for either", async () => {
     const bot = await TelegramBot.start(FRIEND);
     bot.prepare(asked);
-    const recaps = (await bot.write("again")).at(-1);
-    expect(recaps?.buttons.map((button) => button.text)).toContain("1");
-    const length = (await bot.write("1")).at(-1);
-    expect(length?.text).toContain("type any length from 3 to 30 minutes");
-    const language = (await bot.write("3 min")).at(-1);
-    expect(language?.text).toContain("Which language");
+    expect((await bot.write("again")).at(-1)?.buttons.map((button) => button.text)).toContain("1");
+    expect((await bot.write("1")).at(-1)?.text).toContain("type any length from 3 to 30 minutes");
+    expect((await bot.write("3 min")).at(-1)?.text).toContain("Which language");
     expect(bot.draft()).toMatchObject({ recaps: 1, minutes: 3 });
   });
 
   it("says which numbers fit, instead of asking the same thing again", async () => {
     const bot = await TelegramBot.start(FRIEND);
     bot.prepare({ ...asked, recaps: 3 });
-    expect((await bot.write("45")).at(-1)?.text).toBe(
-      "Type a length from 3 to 30 minutes.",
-    );
+    expect((await bot.write("45")).at(-1)?.text).toBe("Type a length from 3 to 30 minutes.");
     expect((await bot.write("30")).at(-1)?.text).toContain("2 recaps at most");
   });
 
@@ -126,44 +106,22 @@ describe("typed answers", () => {
     bot.prepare({ ...asked, recaps: 1 });
     bot.assistant = { voice: "ezinne", speed: 1.0 };
     const next = (await bot.write("Ezinne (Nigerian) speed 1.0")).at(-1);
-    expect(bot.draft()).toMatchObject({
-      voice: "ezinne",
-      speed: 1,
-      language: "en",
-    });
+    expect(bot.draft()).toMatchObject({ voice: "ezinne", speed: 1, language: "en" });
     expect(next?.text).toContain("How long should each recap be?");
   });
 });
 
 describe("a recap that is over", () => {
-  const recaps = [
-    { job_id: "job-abcdef", title: "KYLE", created_at: new Date() },
-  ];
+  const recaps = [{ job_id: "job-abcdef", title: "KYLE", created_at: new Date() }];
 
   it("says its videos were deleted after a week, and asks for the movie before a new voice", async () => {
     const bot = await TelegramBot.start(FRIEND);
     bot.recaps = recaps;
-    const results = [
-      { number: 1, title: "KYLE", link: "https://x", deletedAt: 1_798_000_000 },
-    ];
-    bot.files.set("jobs/job-abcdef/status.json", {
-      stage: "done",
-      updated: 1,
-      results,
-      movieDeleted: true,
-    });
-    expect((await bot.write("/status"))[0]?.text).toContain(
-      "deleted after a week",
-    );
-    bot.assistant = {
-      reply: "",
-      action: "revoice",
-      settings: { voice: "guy" },
-      voice: "guy",
-    };
-    expect((await bot.write("change the voice to guy")).at(-1)?.text).toContain(
-      "Make it again",
-    );
+    const results = [{ number: 1, title: "KYLE", link: "https://x", deletedAt: 1_798_000_000 }];
+    bot.files.set("jobs/job-abcdef/status.json", { stage: "done", updated: 1, results, movieDeleted: true });
+    expect((await bot.write("/status"))[0]?.text).toContain("deleted after a week");
+    bot.assistant = { reply: "", action: "revoice", settings: { voice: "guy" }, voice: "guy" };
+    expect((await bot.write("change the voice to guy")).at(-1)?.text).toContain("Make it again");
     expect(bot.started).toEqual([]);
   });
 
@@ -171,10 +129,7 @@ describe("a recap that is over", () => {
     const bot = await TelegramBot.start(FRIEND);
     bot.recaps = recaps;
     bot.runs = [{ status: "pending", display_title: "Recap job-abcdef" }];
-    bot.files.set("jobs/job-abcdef/status.json", {
-      stage: "queued",
-      updated: 1,
-    });
+    bot.files.set("jobs/job-abcdef/status.json", { stage: "queued", updated: 1 });
     expect((await bot.write("/resume"))[0]?.text).toContain("already in line");
     expect(bot.started).toEqual([]);
   });
@@ -183,11 +138,6 @@ describe("a recap that is over", () => {
 it("gives no number of recaps a day before one was measured", async () => {
   const bot = await TelegramBot.start(FRIEND);
   expect((await bot.write("/credits"))[0]?.text).toContain("Not measured yet");
-  bot.files.set("usage/meter.json", {
-    perRecap: { flash: 5 },
-    recapBytes: 1e9,
-  });
-  expect((await bot.write("/credits"))[0]?.text).toContain(
-    "4 more recaps today",
-  );
+  bot.files.set("usage/meter.json", { perRecap: { flash: 5 }, recapBytes: 1e9 });
+  expect((await bot.write("/credits"))[0]?.text).toContain("4 more recaps today");
 });

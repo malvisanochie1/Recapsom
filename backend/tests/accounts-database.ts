@@ -31,10 +31,7 @@ export class AccountsDatabase {
   }
 
   async addAccount(id: string): Promise<string> {
-    await this.db.query("insert into auth.users (id, email) values ($1, $2)", [
-      id,
-      `${id}@example.com`,
-    ]);
+    await this.db.query("insert into auth.users (id, email) values ($1, $2)", [id, `${id}@example.com`]);
     return id;
   }
 
@@ -60,12 +57,7 @@ export class AccountsDatabase {
     await this.db.exec(sql);
   }
 
-  private run(
-    role: string,
-    user: string,
-    query: string,
-    values: unknown[],
-  ): Promise<Rows> {
+  private run(role: string, user: string, query: string, values: unknown[]): Promise<Rows> {
     return this.db.transaction(async (tx) => {
       await tx.query("select set_config('request.user', $1, true)", [user]);
       await tx.exec(`set local role ${role}`);
