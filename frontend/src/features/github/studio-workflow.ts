@@ -26,7 +26,28 @@ const SECRET_NAMES = [
 ];
 
 const SECRET_ENV = SECRET_NAMES.map((name) => `          ${name}: \${{ secrets.${name} }}`).join('\n');
-const ENGINE = `docker run --rm ${SECRET_NAMES.map((name) => `-e ${name}`).join(' ')} ghcr.io/malvisanochie1/recapsom-engine:${isTrial ? 'trial' : 'latest'}`;
+const PASSED_ON = SECRET_NAMES.map((name) => `-e ${name}`).join(' ');
+const IMAGE = `ghcr.io/malvisanochie1/recapsom-engine:${isTrial ? 'trial' : 'latest'}`;
+const ENGINE = `docker run --rm ${PASSED_ON} ${IMAGE}`;
+
+// The last movie waits here, locked with the studio's own key, so the next run doesn't download it again.
+const CACHE = '0057852bfaa89a56745cba8c7296529d2fc39830 # v4';
+const TAKE_MOVIE_STEP = `      - name: The movie from last time
+        uses: actions/cache/restore@${CACHE}
+        with:
+          path: movies
+          key: movie-\${{ github.run_id }}
+          restore-keys: movie-
+`;
+const KEEP_MOVIE_STEP = `      - name: Keep the movie for next time
+        if: always() && hashFiles('movies/new') != ''
+        uses: actions/cache/save@${CACHE}
+        with:
+          path: movies
+          key: movie-\${{ github.run_id }}
+`;
+const OPEN_SHELF = 'mkdir -p movies && rm -f movies/new && chmod 777 movies';
+const ENGINE_WITH_MOVIE = `docker run --rm ${PASSED_ON} -e RECAPSOM_MOVIES=/movies -v "$PWD/movies:/movies" ${IMAGE}`;
 // Every engine line also goes to a file, so a stop can send its last lines to the owner. With "pipefail" a stopped
 // engine still counts as a stopped run.
 const KEEP_OUTPUT = '2>&1 | tee -a "$RUNNER_TEMP/recapsom.log"';
@@ -104,7 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-${HIDE_JOB_STEP}      - name: Make recaps
+${HIDE_JOB_STEP}${TAKE_MOVIE_STEP}      - name: Make recaps
         env:
 ${SECRET_ENV}
           JOB: \${{ inputs.job }}
@@ -115,6 +136,7 @@ ${SECRET_ENV}
           CAPTIONS: \${{ inputs.captions }}
           SPEED: \${{ inputs.speed }}
         run: |
+          ${OPEN_SHELF}
           set +e
           # Blank choices keep what the job itself asked for.
           choices=()
@@ -122,7 +144,7 @@ ${SECRET_ENV}
           if [ -n "$LANGUAGE" ]; then choices+=(--language "$LANGUAGE"); fi
           if [ -n "$CAPTIONS" ]; then choices+=(--captions "$CAPTIONS"); fi
           if [ -n "$SPEED" ]; then choices+=(--speed "$SPEED"); fi
-          ${ENGINE} run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" "\${choices[@]}" ${KEEP_OUTPUT}
+          ${ENGINE_WITH_MOVIE} run --job "$JOB" --recaps "$RECAPS" --minutes "$MINUTES" "\${choices[@]}" ${KEEP_OUTPUT}
           code=\${PIPESTATUS[0]}
           if [ "$code" = "1" ]; then
             curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \\
@@ -130,7 +152,7 @@ ${SECRET_ENV}
               --data-urlencode "text=❌ Recapsom could not start the job. Check the keys in Settings, then run it again." > /dev/null
           fi
           [ "$code" = "0" ]
-${REPORT_STEP}`;
+${KEEP_MOVIE_STEP}${REPORT_STEP}`;
 
 const RERENDER_WORKFLOW = `name: Re-render
 
@@ -156,15 +178,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-${HIDE_JOB_STEP}      - name: Re-render
+${HIDE_JOB_STEP}${TAKE_MOVIE_STEP}      - name: Re-render
         env:
 ${SECRET_ENV}
           JOB: \${{ inputs.job }}
           RECAP: \${{ inputs.recap }}
         run: |
+          ${OPEN_SHELF}
           set -o pipefail
-          ${ENGINE} rerender --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
-${REPORT_STEP}`;
+          ${ENGINE_WITH_MOVIE} rerender --job "$JOB" --recap "$RECAP" ${KEEP_OUTPUT}
+${KEEP_MOVIE_STEP}${REPORT_STEP}`;
 
 const KIT_WORKFLOW = `name: Posting kit
 

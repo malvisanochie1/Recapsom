@@ -83,7 +83,7 @@ describe('the jobs a studio gets', () => {
 
   it('count as stopped when the engine stops, so the owner is told', async () => {
     for (const { file, steps } of await studioJobs()) {
-      const engine = steps.find((step) => step.run.includes('recapsom-engine'));
+      const engine = steps.find((step) => step.run?.includes('recapsom-engine'));
       if (!engine) continue;
       expect(() => runStep(engine, { JOB: 'job', RECAP: '1' }, ENGINE_STOPS), file).toThrow();
       expect(() => runStep(engine, { JOB: 'job', RECAP: '1' }, SHOW_COMMAND), file).not.toThrow();
