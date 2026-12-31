@@ -29,7 +29,12 @@ export interface JobSettings {
   revoiceOf?: string;
   /** The recap this movie was first sent for, so it isn't watched a second time. */
   movieOf?: string;
+  /** Which videos to make; left out, all of them. */
+  formats?: Formats;
 }
+
+/** "long": the full recap, wide and tall (YouTube). "short": only the 3-minute tall video (TikTok, Instagram). */
+export type Formats = 'both' | 'long' | 'short';
 
 const seconds = () => Math.floor(Date.now() / 1000);
 

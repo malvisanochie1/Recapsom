@@ -21,6 +21,7 @@ const SETUP = {
   voice: "ryan",
   language: "en",
   speed: 1.2,
+  formats: "both",
 };
 const file = { video: { file_name: "KYLE.mp4", file_size: 2e9, mime_type: "video/mp4" } };
 
@@ -82,6 +83,17 @@ describe("one run", () => {
   });
 });
 
+describe("long, short or both", () => {
+  it("asks which videos to make, and the job says so", async () => {
+    const bot = await TelegramBot.start(FRIEND);
+    bot.prepare({ ...SETUP, formats: undefined });
+    const asked = (await bot.write("again")).at(-1);
+    expect(asked?.buttons.map((button) => button.text)).toEqual(["Both", "Long (YouTube)", "Short (TikTok)"]);
+    const ready = (await bot.tap("formats:long")).at(-1);
+    expect(ready?.text).toContain("wide and tall full videos only");
+  });
+});
+
 describe("typed answers", () => {
   const asked = { source: SETUP.source, title: "KYLE" };
 
@@ -90,8 +102,9 @@ describe("typed answers", () => {
     bot.prepare(asked);
     expect((await bot.write("again")).at(-1)?.buttons.map((button) => button.text)).toContain("1");
     expect((await bot.write("1")).at(-1)?.text).toContain("type any length from 3 to 30 minutes");
-    expect((await bot.write("3 min")).at(-1)?.text).toContain("Which language");
-    expect(bot.draft()).toMatchObject({ recaps: 1, minutes: 3 });
+    expect((await bot.write("3 min")).at(-1)?.text).toContain("What should it make?");
+    expect((await bot.write("short")).at(-1)?.text).toContain("Which language");
+    expect(bot.draft()).toMatchObject({ recaps: 1, minutes: 3, formats: "short" });
   });
 
   it("says which numbers fit, instead of asking the same thing again", async () => {

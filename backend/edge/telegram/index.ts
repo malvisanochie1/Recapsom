@@ -141,8 +141,27 @@ interface Draft {
   captions?: string;
   /** null: each voice uses its own starting speed. Missing: not chosen yet. */
   speed?: number | null;
+  /** Which videos to make: "long" (full, wide and tall), "short" (the 3-minute tall one) or "both". */
+  formats?: Formats;
   note?: string;
   askingTitle?: boolean;
+}
+
+type Formats = "both" | "long" | "short";
+
+const FORMATS: Record<Formats, { button: string; summary: string }> = {
+  both: { button: "Both", summary: "wide and tall full videos, plus a 3-minute version" },
+  long: { button: "Long (YouTube)", summary: "wide and tall full videos only" },
+  short: { button: "Short (TikTok)", summary: "only the 3-minute tall version" },
+};
+
+/** The choice named in a typed reply ("long", "youtube", "short", "tiktok", "both"), if any. */
+function formatsIn(text: string): Formats | undefined {
+  const words = text.toLowerCase();
+  if (/\bboth\b|\ball\b/.test(words)) return "both";
+  if (/\blong\b|youtube|facebook/.test(words)) return "long";
+  if (/\bshort\b|tiktok|instagram|reels?\b/.test(words)) return "short";
+  return undefined;
 }
 
 // ---------- Telegram ----------
@@ -413,6 +432,12 @@ async function askNext(draft: Draft): Promise<void> {
     );
     return;
   }
+  if (!draft.formats) {
+    await say("What should it make? Tap one, or type long, short or both.", [
+      (Object.keys(FORMATS) as Formats[]).map((id) => ({ text: FORMATS[id].button, callback_data: `formats:${id}` })),
+    ]);
+    return;
+  }
   if (!draft.language) {
     await say("Which language should the recap be in?", [
       ...rows(
@@ -486,6 +511,8 @@ async function typedAnswer(draft: Draft, text: string): Promise<Draft | string |
     if ((draft.recaps ?? 1) > most) return `At ${minutes} minutes each, one run can finish ${most} recaps at most. Type a shorter length.`;
     return { ...draft, minutes };
   }
+  const formats = draft.minutes && !draft.formats ? formatsIn(text) : undefined;
+  if (formats) return { ...draft, formats };
   const found = await readNote(text);
   delete found.title;
   return Object.keys(found).length ? merge(draft, found, "") : null;
@@ -504,7 +531,7 @@ function summary(draft: Draft): string {
     "Ready to start:",
     `🎬 ${draft.title}`,
     `📼 From ${source}`,
-    `🔢 ${draft.recaps} ${draft.recaps === 1 ? "recap" : "recaps"}, ${draft.minutes} min each (plus tall and 3-minute versions)`,
+    `🔢 ${draft.recaps} ${draft.recaps === 1 ? "recap" : "recaps"}, ${draft.minutes} min each: ${FORMATS[draft.formats ?? "both"].summary}`,
     `🌍 ${LANGUAGES[draft.language ?? "en"]}${
       draft.captions && draft.captions !== (draft.language ?? "en")
         ? `, captions in ${LANGUAGES[draft.captions]?.slice(5)}`
@@ -671,6 +698,7 @@ async function startJob(draft: Draft): Promise<void> {
     !draft.title ||
     !draft.recaps ||
     !draft.minutes ||
+    !draft.formats ||
     !draft.voice ||
     draft.speed === undefined
   ) {
@@ -689,6 +717,7 @@ async function startJob(draft: Draft): Promise<void> {
       ? { captions: draft.captions }
       : {}),
     speed: draft.speed,
+    ...(draft.formats && draft.formats !== "both" ? { formats: draft.formats } : {}),
     note: draft.note ?? "",
     created: Date.now(),
     from: "telegram",
@@ -1866,6 +1895,8 @@ async function onButton(query: ButtonPress): Promise<void> {
     draft.recaps = Number(value);
   } else if (key === "minutes" && MINUTES.includes(Number(value))) {
     draft.minutes = Number(value);
+  } else if (key === "formats" && value in FORMATS) {
+    draft.formats = value as Formats;
   } else if (key === "language" && value in LANGUAGES) {
     draft.language = value;
     if (

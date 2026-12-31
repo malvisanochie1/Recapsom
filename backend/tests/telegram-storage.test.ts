@@ -109,6 +109,7 @@ describe("starting a recap when storage is full", () => {
       voice: "andrew",
       language: "en",
       speed: null,
+      formats: "both",
     });
     const answer = await bot.tap("start");
     expect(answer[0]?.text).toContain("Your storage is full");

@@ -24,6 +24,7 @@ import {
   createJob,
   loadSettings,
   newUploadName,
+  type Formats,
   type JobSettings,
   type MovieSource,
 } from '@/features/jobs/jobs.api';
@@ -61,6 +62,12 @@ import { cn } from '@/lib/cn';
 import { palette } from '@/theme';
 
 type SourceKind = 'file' | 'stored' | 'link';
+
+const FORMAT_HINTS: Record<Formats, string> = {
+  both: 'Each comes as a wide and a tall full video, plus a complete 3-minute version.',
+  long: 'Each comes as a wide and a tall full video, for YouTube and Facebook. No 3-minute version.',
+  short: 'Each comes as one complete 3-minute tall video, for TikTok and Instagram.',
+};
 
 const sizeText = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 const dayText = (seconds: number) =>
@@ -129,6 +136,7 @@ export default function NewRecap() {
   const [dropArea, setDropArea] = useState<HTMLElement | null>(null);
   const [recaps, setRecaps] = useState(given.recaps ?? 3);
   const [minutes, setMinutes] = useState(given.minutes ?? DEFAULT_MINUTES);
+  const [formats, setFormats] = useState<Formats>('both');
   const [language, setLanguage] = useState<Language>(given.language ?? DEFAULT_LANGUAGE);
   const [captions, setCaptions] = useState<Language>(given.captions ?? given.language ?? DEFAULT_LANGUAGE);
   const [voice, setVoice] = useState<Voice>(given.voice ?? firstVoice(given.language ?? DEFAULT_LANGUAGE));
@@ -156,6 +164,7 @@ export default function NewRecap() {
       setTitle(settings.title);
       setRecaps(settings.recaps);
       setMinutes(settings.minutes);
+      setFormats(settings.formats ?? 'both');
       setLanguage(settings.language ?? DEFAULT_LANGUAGE);
       setCaptions(settings.captions ?? settings.language ?? DEFAULT_LANGUAGE);
       setVoice(settings.voice);
@@ -288,6 +297,7 @@ export default function NewRecap() {
         language,
         ...(captions !== language ? { captions } : {}),
         speed,
+        ...(formats !== 'both' ? { formats } : {}),
         ...(before && params.again
           ? { revoiceOf: params.again, movieOf: params.again, year: before.year }
           : {}),
@@ -470,9 +480,17 @@ export default function NewRecap() {
               hint={lengthHint(minutes, speed)}
               onChange={changeMinutes}
             />
-            <Text variant="muted">
-              Each comes as a wide and a tall full video, plus a complete 3-minute version.
-            </Text>
+            <Choice<Formats>
+              label="What to make"
+              options={[
+                { value: 'both', label: 'Both' },
+                { value: 'long', label: 'Long (YouTube)' },
+                { value: 'short', label: 'Short (TikTok)' },
+              ]}
+              value={formats}
+              onChange={setFormats}
+            />
+            <Text variant="muted">{FORMAT_HINTS[formats]}</Text>
           </Card>
         </Appear>
       )}
